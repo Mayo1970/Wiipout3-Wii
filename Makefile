@@ -1084,6 +1084,7 @@ include src/linux/armhf.mk
 include src/macos/build.mk
 include src/windows/build.mk
 include src/switch/build.mk
+include src/wii/build.mk
 include src/android/build.mk
 
 # Optional Linux recorder. Only this executable wraps SDL and links FFmpeg.
