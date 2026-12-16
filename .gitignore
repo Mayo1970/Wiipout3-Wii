@@ -1,7 +1,90 @@
-.cache/
-/.venv/
-/build/
-/compile_commands.json
+# Copyrighted game data, never commit
 /assets/
+/files/
+/music/
+/apps/
+/sd/
+/Wipeout3/
+/WIPEOUT3/
+*.cue
+*.bin
+*.chd
+*.iso
+*.img
+*.ccd
+*.sub
+*.mds
+*.mdf
+*.ecm
+*.pbp
+*.PBP
+*.PB
+*.STR
+*.str
+*.CNF
+SCES_*
+SLES_*
+SCUS_*
+SLUS_*
+*.wav
+*.WAV
+*.flac
+*.xa
+*.XA
+*.zip
+*.7z
+*.rar
+manifest.txt
+
+# PlayStation BIOS images
+scph*
+SCPH*
+
+# Memory cards, recordings and screenshots from real play
+*.mcd
+*.mcr
+*.srm
+/memcard/
+/recordings/
+/screenshots/
+/timetrials/
+
+# Build output
+.cache/
+/build/
+/build_*/
+/dist/
+/dist-debug/
+/dist-prof/
+/compile_commands.json
+*.o
+*.d
+*.a
+*.elf
+*.dol
+*.map
+*.gch
+
+# Toolchain downloads
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.pkg.tar.*
+
+# Python
+/.venv/
 __pycache__/
-/.omp/tools/ship3out_dev.ts
+
+# User data and logs
+*.log
+.DS_Store
+
+# Sprint plan and board (local only)
+/plan/
+
+# AI tooling
+.claude/
+CLAUDE.md
+.codex/
+.agents/
+.omp/
