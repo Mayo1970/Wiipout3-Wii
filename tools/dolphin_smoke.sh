@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the Wii DOL, boots it headless in Dolphin from a FAT32 SD image, and checks for a log marker.
-# Set SMOKE_MARKER to override the marker line the stub prints.
+# Builds the Wii DOL, boots it headless in Dolphin from a FAT32 SD image and checks the log.
+# Env: SMOKE_MARKER (OSReport line that means pass), TIMEOUT (seconds), DOLPHIN_IMAGE.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -22,7 +22,8 @@ printf '[Logs]\nOSREPORT = True\n[Options]\nVerbosity = 2\nWriteToConsole = True
 : > "$ROOT/$OUT/run.status"
 
 echo "== Wii smoke build"
-sh "$ROOT/tools/docker-make.sh" wii WII_BUILD=build/wii-smoke >/dev/null || fail "Wii build failed"
+sh "$ROOT/tools/docker-make.sh" wii "WII_BUILD=$OUT" > "$ROOT/$OUT/build.log" 2>&1 \
+	|| fail "Wii build failed (see $OUT/build.log)"
 
 echo "== FAT32 SD image"
 MSYS_NO_PATHCONV=1 docker build -q -t "$IMAGE" "$(winpath "$ROOT/tools/dolphin_docker")" >/dev/null \
