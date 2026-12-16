@@ -1,0 +1,14 @@
+#!/bin/sh
+# Big-endian PowerPC compiler. Ubuntu has no PowerPC sanitizer runtime, so
+# sanitizer flags are dropped and the *-sanitize checks build uninstrumented.
+set -eu
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+    a=$1
+    shift
+    i=$((i + 1))
+    case $a in -fsanitize=*|-fno-sanitize-recover=*) continue ;; esac
+    set -- "$@" "$a"
+done
+exec powerpc-linux-gnu-gcc "$@"

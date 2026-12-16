@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs a big-endian check under qemu. Leading NAME=VALUE words set its environment.
+set -eu
+while [ $# -gt 0 ]; do
+    case $1 in *=*) export "$1"; shift ;; *) break ;; esac
+done
+exec qemu-ppc -L /usr/powerpc-linux-gnu "$@"
