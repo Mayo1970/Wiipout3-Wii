@@ -1,5 +1,5 @@
-/* GX output for the Wii window: each field's picture is a full-screen RGB565
- * texture copied into the XFBs that the VI shows in turn. */
+/* GX output for the Wii window: each field's picture is an RGB565 texture, fitted
+ * to the VI mode and console aspect, copied into the XFBs that the VI shows in turn. */
 #include "video.h"
 
 #include <gccore.h>
@@ -18,6 +18,7 @@ static void *fifo;
 static uint16_t *texels;
 static uint32_t pic_w, pic_h, tex_w, tex_h;
 static bool have_picture;
+static bool widescreen;
 
 static void clear_xfb(void *buffer)
 {
@@ -25,10 +26,23 @@ static void clear_xfb(void *buffer)
     console_init(buffer, 20, 20, mode->fbWidth, mode->xfbHeight, mode->fbWidth * VI_DISPLAY_PIX_SZ);
 }
 
+/* The VI mode and console aspect, for the Dolphin log and hardware reports. */
+static void report_mode(void)
+{
+    static const char *const standards[] = {"NTSC", "PAL", "MPAL", "DEBUG", "DEBUG PAL", "EURGB60"};
+    const uint32_t standard = mode->viTVMode >> 2, scan = mode->viTVMode & 3;
+    SYS_Report("WIIPOUT3: video %s %u%s %s, efb %ux%u xfb %u vi %ux%u at %u,%u\n",
+               standard < 6 ? standards[standard] : "?", mode->viHeight,
+               scan == VI_PROGRESSIVE ? "p" : scan == VI_NON_INTERLACE ? "ds" : "i", widescreen ? "16:9" : "4:3",
+               mode->fbWidth, mode->efbHeight, mode->xfbHeight, mode->viWidth, mode->viHeight, mode->viXOrigin,
+               mode->viYOrigin);
+}
+
 void video_init(void)
 {
     VIDEO_Init();
     mode = VIDEO_GetPreferredMode(NULL);
+    widescreen = CONF_GetAspectRatio() == CONF_ASPECT_16_9;
     // The XFB must be uncached-addressable, hence K0 to K1.
     xfb[0] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
     xfb[1] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
@@ -40,8 +54,9 @@ void video_init(void)
     VIDEO_SetBlack(false);
     VIDEO_Flush();
     VIDEO_WaitVSync();
-    // Interlaced modes need a second field before the picture is stable.
-    if (mode->viTVMode & VI_INTERLACE) VIDEO_WaitVSync();
+    // As in libogc's template: non-interlaced modes wait one more field before drawing.
+    if (mode->viTVMode & VI_NON_INTERLACE) VIDEO_WaitVSync();
+    report_mode();
 }
 
 bool video_start_gx(void)
@@ -122,15 +137,23 @@ static void draw_picture(void)
     GX_InitTexObjLOD(&texture, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
     GX_LoadTexObj(&texture, GX_TEXMAP0);
     const float w = mode->fbWidth, h = mode->efbHeight;
+    // A 16:9 TV stretches the XFB, so the 4:3 picture is pillarboxed to keep its shape.
+    const float pw = widescreen ? w * 3 / 4 : w;
+    // The PS1 shows a picture's field lines 1:1, so a 256-line PAL picture fills 256 of 288 lines
+    // and keeps the retail border; 480-line modes cannot, and show it full height.
+    const uint32_t field_lines = pic_h > 288 ? pic_h / 2 : pic_h;
+    const float fill = 2.0f * field_lines / mode->viHeight;
+    const float ph = fill < 1 ? h * fill : h;
+    const float x0 = (w - pw) / 2, y0 = (h - ph) / 2, x1 = x0 + pw, y1 = y0 + ph;
     const float s = (float)pic_w / tex_w, t = (float)pic_h / tex_h;
     GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
-    GX_Position2f32(0, 0);
+    GX_Position2f32(x0, y0);
     GX_TexCoord2f32(0, 0);
-    GX_Position2f32(w, 0);
+    GX_Position2f32(x1, y0);
     GX_TexCoord2f32(s, 0);
-    GX_Position2f32(w, h);
+    GX_Position2f32(x1, y1);
     GX_TexCoord2f32(s, t);
-    GX_Position2f32(0, h);
+    GX_Position2f32(x0, y1);
     GX_TexCoord2f32(0, t);
     GX_End();
 }
