@@ -4,8 +4,10 @@
 #define SHIP_WII_HOST_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "../../include/wipe/demo.h"
+#include "../../include/wipe/link.h"
 
 typedef struct {
     void *ctx;
@@ -20,6 +22,8 @@ typedef struct {
     void (*report)(void *ctx, const char *line);
     /* Optional. Phase NULL samples once per frame; a named phase marks a point in the run. */
     void (*memory)(void *ctx, const char *phase);
+    /* Optional. Shows each field; rgb is NULL unless the field carries a picture. */
+    void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb);
 } HostPlatform;
 
 /* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;

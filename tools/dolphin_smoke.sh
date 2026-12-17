@@ -1,8 +1,6 @@
 #!/bin/sh
-# Builds the Wii DOL, boots it headless in Dolphin from a FAT32 SD image and checks the log.
-# Env: SMOKE_MARKER (OSReport line that means pass), TIMEOUT (seconds), DOLPHIN_IMAGE,
-# SMOKE_ASSETS (host folder of the PC data tool's output, copied to the SD card),
-# SMOKE_DEMO (host .dmo copied to apps/wiipout3/autoplay.dmo and replayed).
+# Builds the Wii DOL and boots it headless in Dolphin from a FAT32 SD image, then checks the log.
+# Env: SMOKE_MARKER, TIMEOUT, DOLPHIN_IMAGE, SMOKE_ASSETS (data folder), SMOKE_DEMO (.dmo), SMOKE_SHOTS=1 (frame-dump shots).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -10,7 +8,15 @@ IMAGE="$(printenv DOLPHIN_IMAGE)"
 TIMEOUT="$(printenv TIMEOUT)"
 [ -n "$TIMEOUT" ] || TIMEOUT=120
 MARKER="$(printenv SMOKE_MARKER)"
-[ -n "$MARKER" ] || MARKER='WIIPOUT3: data missing'
+SHOTS="$(printenv SMOKE_SHOTS)"
+case $SHOTS in
+	''|0) SHOTS=0 ;;
+	1) ;;
+	*) printf 'SMOKE FAIL: SMOKE_SHOTS must be 1 or unset\n'; exit 2 ;;
+esac
+if [ -z "$MARKER" ]; then
+	if [ "$SHOTS" = 1 ]; then MARKER='WIIPOUT3_SHOT done'; else MARKER='WIIPOUT3: data missing'; fi
+fi
 OUT=build/wii-smoke
 winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 fail() { printf 'SMOKE FAIL: %s\n' "$*"; exit 1; }
@@ -30,8 +36,17 @@ printf '[Analytics]\nPermissionAsked = True\nEnabled = False\n' > "$ROOT/$OUT/us
 printf '[Logs]\nOSREPORT = True\n[Options]\nVerbosity = 2\nWriteToConsole = True\n' > "$ROOT/$OUT/user/Config/Logger.ini" || fail "cannot write Logger.ini"
 : > "$ROOT/$OUT/run.status"
 
+MAKE_VARS=
+if [ "$SHOTS" = 1 ]; then
+	MAKE_VARS=WII_SHOTS=1
+	mkdir -p "$ROOT/$OUT/shots" || fail "cannot create shots directory"
+	rm -f "$ROOT/$OUT/shots"/*.png
+fi
+
+# Make does not track CC flags, so main.o (the only object with WIIPOUT3_SHOTS) is rebuilt.
+rm -f "$ROOT/$OUT/wii/main.o"
 echo "== Wii smoke build"
-sh "$ROOT/tools/docker-make.sh" wii "WII_BUILD=$OUT" > "$ROOT/$OUT/build.log" 2>&1 \
+sh "$ROOT/tools/docker-make.sh" wii "WII_BUILD=$OUT" $MAKE_VARS > "$ROOT/$OUT/build.log" 2>&1 \
 	|| fail "Wii build failed (see $OUT/build.log)"
 
 echo "== FAT32 SD image"
@@ -59,13 +74,43 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	OUT=$1
 	TIMEOUT=$2
 	MARKER=$3
+	SHOTS=$4
 	LOG=/src/$OUT/dolphin.log
 	STATUS=/src/$OUT/run.status
+	# Frame dumps on the Windows bind mount are too slow, so the user folder lives in /tmp.
+	U=/tmp/user
+	mkdir -p "$U"
+	cp -r "/src/$OUT/user/Config" "$U/"
+	DUMPS=$U/Dump/Frames
+	if [ "$SHOTS" = 1 ]; then
+		export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+		GFX_ARGS="-C Dolphin.Core.GFXBackend=Vulkan -C Dolphin.Core.CPUThread=False -C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True -C Graphics.Settings.DumpFramesAsImages=True -C Graphics.Hacks.SkipDuplicateXFBs=False"
+	else
+		GFX_ARGS="-C Dolphin.Core.GFXBackend=Null"
+	fi
 	: > "$LOG"
+	# Dolphin writes the newest dump in place, so a shot takes the newest one that is a whole PNG.
+	copy_dump() {
+		for F in $(ls "$DUMPS" | grep "^framedump_.*png$" | sort -Vr | head -n 3); do
+			cp "$DUMPS/$F" "$1" || continue
+			[ "$(tail -c 12 "$1" | od -An -tx1 | tr -d " \n")" = 0000000049454e44ae426082 ] && return 0
+		done
+		rm -f "$1"
+		return 1
+	}
+	capture_shots() {
+		for NAME in $(grep -ao "WIIPOUT3_SHOT [a-z]*" "$LOG" | cut -d" " -f2); do
+			[ "$NAME" = done ] && continue
+			[ -s "/src/$OUT/shots/$NAME.png" ] && continue
+			sleep 2
+			copy_dump "/src/$OUT/shots/$NAME.png" || continue
+			ls "$DUMPS" | grep "^framedump_.*png$" | sort -V | head -n -5 | while IFS= read -r OLD; do rm -f "$DUMPS/$OLD"; done
+		done
+	}
 	# Dolphin reads the bind-mounted image very slowly on a Windows host.
 	cp "/src/$OUT/sd.raw" /tmp/sd.raw
-	dolphin-emu-nogui -p headless -u "/src/$OUT/user" \
-		-C "Dolphin.Core.GFXBackend=Null" -C "Dolphin.DSP.Backend=No Audio Output" \
+	dolphin-emu-nogui -p headless -u "$U" $GFX_ARGS \
+		-C "Dolphin.DSP.Backend=No Audio Output" \
 		-C "Dolphin.Core.WiiSDCard=True" -C "Dolphin.General.WiiSDCardPath=/tmp/sd.raw" \
 		-e "/src/$OUT/boot.dol" > "$LOG" 2>&1 &
 	PID=$!
@@ -73,10 +118,12 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	while [ "$T" -lt "$TIMEOUT" ] && kill -0 "$PID" 2>/dev/null && ! grep -qF "$MARKER" "$LOG"; do
 		sleep 5
 		T=$((T+5))
+		if [ "$SHOTS" = 1 ]; then capture_shots; fi
 	done
 	if grep -qF "$MARKER" "$LOG"; then
 		# A crash right after boot must still show in the log.
 		sleep 5
+		if [ "$SHOTS" = 1 ]; then capture_shots; fi
 		printf "marker\n" > "$STATUS"
 	elif kill -0 "$PID" 2>/dev/null; then
 		printf "timeout\n" > "$STATUS"
@@ -85,7 +132,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	fi
 	kill -9 "$PID" 2>/dev/null || true
 	wait "$PID" 2>/dev/null || true
-' sh "$OUT" "$TIMEOUT" "$MARKER" || fail "Dolphin invocation failed"
+' sh "$OUT" "$TIMEOUT" "$MARKER" "$SHOTS" || fail "Dolphin invocation failed"
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
@@ -100,5 +147,13 @@ esac
 PATTERN='Invalid (read|write)|Unknown instruction|PANIC|Exception|assertion|Failed to'
 ERROR_LINE="$(grep -E "$PATTERN" "$LOG" | tr -d '\r' | head -n 1 || true)"
 [ -z "$ERROR_LINE" ] || fail "log: $ERROR_LINE"
+
+if [ "$SHOTS" = 1 ]; then
+	for NAME in menu race; do
+		PNG="$ROOT/$OUT/shots/$NAME.png"
+		[ -f "$PNG" ] || fail "shot $NAME missing (see $OUT/dolphin.log)"
+		[ "$(wc -c < "$PNG" | tr -d ' ')" -ge 5120 ] || fail "shot $NAME is under 5 KB"
+	done
+fi
 
 echo "SMOKE PASS"
