@@ -162,9 +162,16 @@ static void host_frame_wait(void *ctx)
 }
 
 #ifdef WIIPOUT3_SHOTS
-enum { SHOT_MENU_FIELDS = 40, SHOT_RACE_FIELDS = 600 };
+enum { SHOT_MENU_FIELDS = 40, SHOT_RACE_FIELDS = 600, SHOT_HOLD_FIELDS = 600 };
 static uint32_t shot_fields, menu_start, race_start;
 static bool menu_shot_done, race_shot_done;
+
+/* The smoke copies a frame dump seconds after the marker, so the shown picture is held until then. */
+static void shot(const char *name)
+{
+    SYS_Report("WIIPOUT3_SHOT %s\n", name);
+    for (int i = 0; i < SHOT_HOLD_FIELDS; i++) VIDEO_WaitVSync();
+}
 
 /* Counts fields from each phase's first field, for the Dolphin smoke shots. */
 static void announce_shots(const LinkFrame *frame)
@@ -174,11 +181,11 @@ static void announce_shots(const LinkFrame *frame)
     if (!race_start && frame->phase == PHASE_RACE) race_start = shot_fields;
     if (menu_start && !menu_shot_done && shot_fields - menu_start == SHOT_MENU_FIELDS) {
         menu_shot_done = true;
-        SYS_Report("WIIPOUT3_SHOT menu\n");
+        shot("menu");
     }
     if (race_start && !race_shot_done && shot_fields - race_start == SHOT_RACE_FIELDS) {
         race_shot_done = true;
-        SYS_Report("WIIPOUT3_SHOT race\n");
+        shot("race");
         SYS_Report("WIIPOUT3_SHOT done\n");
     }
 }

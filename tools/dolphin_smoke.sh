@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Wii DOL and boots it headless in Dolphin from a FAT32 SD image, then checks the log.
 # Env: SMOKE_MARKER, TIMEOUT, DOLPHIN_IMAGE, SMOKE_ASSETS (data folder), SMOKE_DEMO (.dmo), SMOKE_SHOTS=1 (frame-dump shots).
+# SMOKE_VIDEO=ntsc|ntsc-p|pal|eurgb60 and SMOKE_ASPECT=4:3|16:9 set the console's video settings.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -13,6 +14,24 @@ case $SHOTS in
 	''|0) SHOTS=0 ;;
 	1) ;;
 	*) printf 'SMOKE FAIL: SMOKE_SHOTS must be 1 or unset\n'; exit 2 ;;
+esac
+# Region and SYSCONF video settings; unset keeps Dolphin's defaults (EuRGB60 480i, 16:9).
+VIDEO_ARGS=
+WANT_MODE=
+WANT_ASPECT=
+case $(printenv SMOKE_VIDEO) in
+	'') ;;
+	ntsc) WANT_MODE="NTSC 480i"; VIDEO_ARGS="-C Dolphin.Core.FallbackRegion=1 -C SYSCONF.IPL.PGS=False" ;;
+	ntsc-p) WANT_MODE="NTSC 480p"; VIDEO_ARGS="-C Dolphin.Core.FallbackRegion=1 -C SYSCONF.IPL.PGS=True" ;;
+	pal) WANT_MODE="PAL 576i"; VIDEO_ARGS="-C Dolphin.Core.FallbackRegion=2 -C SYSCONF.IPL.PGS=False -C SYSCONF.IPL.E60=False" ;;
+	eurgb60) WANT_MODE="EURGB60 480i"; VIDEO_ARGS="-C Dolphin.Core.FallbackRegion=2 -C SYSCONF.IPL.PGS=False -C SYSCONF.IPL.E60=True" ;;
+	*) printf 'SMOKE FAIL: SMOKE_VIDEO must be ntsc, ntsc-p, pal or eurgb60\n'; exit 2 ;;
+esac
+case $(printenv SMOKE_ASPECT) in
+	'') ;;
+	4:3) WANT_ASPECT=4:3; VIDEO_ARGS="$VIDEO_ARGS -C SYSCONF.IPL.AR=False" ;;
+	16:9) WANT_ASPECT=16:9; VIDEO_ARGS="$VIDEO_ARGS -C SYSCONF.IPL.AR=True" ;;
+	*) printf 'SMOKE FAIL: SMOKE_ASPECT must be 4:3 or 16:9\n'; exit 2 ;;
 esac
 if [ -z "$MARKER" ]; then
 	if [ "$SHOTS" = 1 ]; then MARKER='WIIPOUT3_SHOT done'; else MARKER='WIIPOUT3: data missing'; fi
@@ -75,6 +94,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	TIMEOUT=$2
 	MARKER=$3
 	SHOTS=$4
+	VIDEO_ARGS=$5
 	LOG=/src/$OUT/dolphin.log
 	STATUS=/src/$OUT/run.status
 	# Frame dumps on the Windows bind mount are too slow, so the user folder lives in /tmp.
@@ -109,7 +129,18 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	}
 	# Dolphin reads the bind-mounted image very slowly on a Windows host.
 	cp "/src/$OUT/sd.raw" /tmp/sd.raw
-	dolphin-emu-nogui -p headless -u "$U" $GFX_ARGS \
+	# Dolphin ignores SYSCONF settings on the boot that creates the NAND, so a short boot makes it first.
+	if [ -n "$VIDEO_ARGS" ]; then
+		: > /tmp/first.log
+		dolphin-emu-nogui -p headless -u "$U" -C Dolphin.Core.GFXBackend=Null \
+			-e "/src/$OUT/boot.dol" > /tmp/first.log 2>&1 &
+		P=$!
+		T=0
+		while [ "$T" -lt 60 ] && ! grep -q "WIIPOUT3: video" /tmp/first.log; do sleep 1; T=$((T+1)); done
+		kill -9 "$P" 2>/dev/null
+		wait "$P" 2>/dev/null
+	fi
+	dolphin-emu-nogui -p headless -u "$U" $GFX_ARGS $VIDEO_ARGS \
 		-C "Dolphin.DSP.Backend=No Audio Output" \
 		-C "Dolphin.Core.WiiSDCard=True" -C "Dolphin.General.WiiSDCardPath=/tmp/sd.raw" \
 		-e "/src/$OUT/boot.dol" > "$LOG" 2>&1 &
@@ -132,7 +163,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	fi
 	kill -9 "$PID" 2>/dev/null || true
 	wait "$PID" 2>/dev/null || true
-' sh "$OUT" "$TIMEOUT" "$MARKER" "$SHOTS" || fail "Dolphin invocation failed"
+' sh "$OUT" "$TIMEOUT" "$MARKER" "$SHOTS" "$VIDEO_ARGS" || fail "Dolphin invocation failed"
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
@@ -147,6 +178,12 @@ esac
 PATTERN='Invalid (read|write)|Unknown instruction|PANIC|Exception|assertion|Failed to'
 ERROR_LINE="$(grep -E "$PATTERN" "$LOG" | tr -d '\r' | head -n 1 || true)"
 [ -z "$ERROR_LINE" ] || fail "log: $ERROR_LINE"
+
+MODE_LINE="$(grep -a 'WIIPOUT3: video' "$LOG" | tr -d '\r' | head -n 1)"
+[ -n "$MODE_LINE" ] || fail "video mode line missing"
+echo "${MODE_LINE#*WIIPOUT3: }"
+[ -z "$WANT_MODE" ] || case $MODE_LINE in *"video $WANT_MODE"*) ;; *) fail "video mode is not $WANT_MODE" ;; esac
+[ -z "$WANT_ASPECT" ] || case $MODE_LINE in *" $WANT_ASPECT,"*) ;; *) fail "aspect is not $WANT_ASPECT" ;; esac
 
 if [ "$SHOTS" = 1 ]; then
 	for NAME in menu race; do
