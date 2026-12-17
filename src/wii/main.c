@@ -221,6 +221,8 @@ static void run_game(const char *root)
     if (!pipe || !stack) {
         printf("Wiipout3: out of memory for G.\n");
         SYS_Report("WIIPOUT3: G not started\n");
+        link_pipe_destroy(pipe);
+        free(stack);
         wait_for_exit();
         return;
     }
@@ -229,6 +231,8 @@ static void run_game(const char *root)
     if (LWP_CreateThread(&thread, game_thread, &game, stack, G_STACK_BYTES, G_PRIORITY)) {
         printf("Wiipout3: cannot start G.\n");
         SYS_Report("WIIPOUT3: G not started\n");
+        link_pipe_destroy(pipe);
+        free(stack);
         wait_for_exit();
         return;
     }
@@ -245,8 +249,11 @@ static void run_game(const char *root)
     free(stack);
 }
 
+extern uint8_t __wii_mem2_start[], __wii_mem2_end[];
+
 int main(void)
 {
+    memset(__wii_mem2_start, 0, (size_t)(__wii_mem2_end - __wii_mem2_start));
     video_console();
     WPAD_Init();
     PAD_Init();

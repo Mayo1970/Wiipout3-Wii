@@ -1,5 +1,5 @@
 /* G's game stack (game_stack.h): ucontext, Emscripten fibers, Win32 fibers
- * or, on the Switch and Android, an AArch64 register swap, and on the Wii a PowerPC one. */
+ * or, on the Switch and Android, an AArch64 register swap. */
 #if defined(__APPLE__)
 #define _XOPEN_SOURCE 600
 #define _DARWIN_C_SOURCE

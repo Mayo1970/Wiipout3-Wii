@@ -6,7 +6,8 @@ WII_BUILD ?= $(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii)
 WII_TOOLS := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-
 # -mrvl predefines __wii__, HW_RVL and GEKKO.
 WII_ARCH := -mrvl -mcpu=750 -meabi -mhard-float
-WII_CC := $(WII_TOOLS)gcc $(WII_ARCH) -isystem $(DEVKITPRO)/libogc/include
+# Own sections per static, so wiipout3.ld can move the largest ones to MEM2.
+WII_CC := $(WII_TOOLS)gcc $(WII_ARCH) -fdata-sections -isystem $(DEVKITPRO)/libogc/include
 ifeq ($(WII_DEBUG),1)
 WII_CC += -DWIIPOUT3_DEBUG
 endif
@@ -31,8 +32,8 @@ $(BUILD)/wii/main.o: src/wii/main.c src/link_pipe.h include/wipe/link.h include/
 WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o \
     $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
-$(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.o,$^) $(call GROUP_LIBS,$(filter %.a,$^)) $(WII_LIBS)
+$(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -T src/wii/wiipout3.ld -Wl,-Map,$@.map -o $@ $(filter %.o,$^) $(call GROUP_LIBS,$(filter %.a,$^)) $(WII_LIBS)
 
 $(BUILD)/boot.dol: $(BUILD)/wiipout3.elf
 	$(WII_ELF2DOL) $< $@
