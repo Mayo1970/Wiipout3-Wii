@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the Wii DOL, boots it headless in Dolphin from a FAT32 SD image and checks the log.
-# Env: SMOKE_MARKER (OSReport line that means pass), TIMEOUT (seconds), DOLPHIN_IMAGE.
+# Env: SMOKE_MARKER (OSReport line that means pass), TIMEOUT (seconds), DOLPHIN_IMAGE,
+# SMOKE_ASSETS (host folder of the PC data tool's output, copied to the SD card).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -8,13 +9,19 @@ IMAGE="$(printenv DOLPHIN_IMAGE)"
 TIMEOUT="$(printenv TIMEOUT)"
 [ -n "$TIMEOUT" ] || TIMEOUT=120
 MARKER="$(printenv SMOKE_MARKER)"
-[ -n "$MARKER" ] || MARKER='WIIPOUT3: stub boot ok'
+[ -n "$MARKER" ] || MARKER='WIIPOUT3: data missing'
 OUT=build/wii-smoke
 winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 fail() { printf 'SMOKE FAIL: %s\n' "$*"; exit 1; }
 
 case $TIMEOUT in *[!0-9]*|'') printf 'SMOKE FAIL: invalid TIMEOUT\n'; exit 2 ;; esac
 [ "$TIMEOUT" -gt 0 ] || { printf 'SMOKE FAIL: invalid TIMEOUT\n'; exit 2; }
+ASSETS="$(printenv SMOKE_ASSETS)"
+SD_SIZE=64M
+if [ -n "$ASSETS" ]; then
+	[ -d "$ROOT/$ASSETS" ] || { printf 'SMOKE FAIL: SMOKE_ASSETS is not a folder\n'; exit 2; }
+	SD_SIZE=1G
+fi
 
 mkdir -p "$ROOT/$OUT/user/Config" || fail "cannot create smoke output directory"
 printf '[Analytics]\nPermissionAsked = True\nEnabled = False\n' > "$ROOT/$OUT/user/Config/Dolphin.ini" || fail "cannot write Dolphin.ini"
@@ -32,12 +39,15 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(winpath "$ROOT"):/src" -w /src "$IMAGE"
 	set -e
 	OUT=$1
 	SD=/src/$OUT/sd.raw
-	truncate -s 64M "$SD"
+	truncate -s "$2" "$SD"
 	mkfs.vfat -F 32 "$SD" >/dev/null
 	export MTOOLS_SKIP_CHECK=1
 	mmd -i "$SD" ::/apps ::/apps/wiipout3
 	mcopy -i "$SD" /src/packaging/wii/meta.xml ::/apps/wiipout3/
-' sh "$OUT" || fail "FAT32 SD image creation failed"
+	if [ -n "$3" ]; then
+		mcopy -s -i "$SD" "/src/$3" ::/apps/wiipout3/assets
+	fi
+' sh "$OUT" "$SD_SIZE" "$ASSETS" || fail "FAT32 SD image creation failed"
 
 echo "== Headless Dolphin smoke"
 MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w /src "$IMAGE" sh -c '

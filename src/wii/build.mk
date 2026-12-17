@@ -1,32 +1,43 @@
-# Nintendo Wii homebrew: a DOL built with devkitPPC and libogc. Self-contained,
-# so the desktop CC, CFLAGS and CPPFLAGS are never reused.
+# Nintendo Wii homebrew: a DOL built with devkitPPC and libogc. `make wii`
+# recurses with the PowerPC compiler, so desktop CC, CFLAGS and SDL never leak in.
 DEVKITPRO ?= /opt/devkitpro
-WII_BUILD ?= build/wii
+# Debug objects differ from release ones, so they get their own tree.
+WII_BUILD ?= $(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii)
 WII_TOOLS := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-
+# -mrvl predefines __wii__, HW_RVL and GEKKO.
 WII_ARCH := -mrvl -mcpu=750 -meabi -mhard-float
-WII_CC := $(WII_TOOLS)gcc
-WII_CFLAGS := -std=c11 -Wall -Wextra -O2 $(WII_ARCH) -DGEKKO -DHW_RVL \
-    -I$(DEVKITPRO)/libogc/include -MMD -MP
-WII_LDFLAGS := $(WII_ARCH) -L$(DEVKITPRO)/libogc/lib/wii
-WII_LIBS := -lwiiuse -lbte -lfat -logc -lm
+WII_CC := $(WII_TOOLS)gcc $(WII_ARCH) -isystem $(DEVKITPRO)/libogc/include
+ifeq ($(WII_DEBUG),1)
+WII_CC += -DWIIPOUT3_DEBUG
+endif
+WII_LIBS := -L$(DEVKITPRO)/libogc/lib/wii -lwiiuse -lbte -lfat -logc -lm
 WII_ELF2DOL := $(DEVKITPRO)/tools/bin/elf2dol
 WII_DIST := dist/apps/wiipout3
+WII_SDL_CFLAGS := -Isrc/wii/shim
 
 .PHONY: wii wii-dist
-wii: $(WII_BUILD)/boot.dol
+wii:
+	$(MAKE) CC="$(WII_CC)" AR="$(WII_TOOLS)gcc-ar" BUILD="$(WII_BUILD)" \
+	    SDL_CFLAGS="$(WII_SDL_CFLAGS)" SDL_LIBS= MUSIC_CODECS=0 \
+	    "$(WII_BUILD)/boot.dol"
 
-$(WII_BUILD)/main.o: src/wii/main.c src/wii/build.mk
-	mkdir -p $(@D)
-	$(WII_CC) $(WII_CFLAGS) -c -o $@ $<
+ifneq ($(findstring powerpc-eabi,$(CC)),)
+$(BUILD)/wii:
+	mkdir -p $@
 
-$(WII_BUILD)/wiipout3.elf: $(WII_BUILD)/main.o src/wii/build.mk
-	$(WII_CC) $(WII_LDFLAGS) -o $@ $< $(WII_LIBS)
+$(BUILD)/wii/main.o: src/wii/main.c src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CFLAGS) -c -o $@ $<
 
-$(WII_BUILD)/boot.dol: $(WII_BUILD)/wiipout3.elf
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o \
+    $(BUILD)/semantic_registry.o $(BUILD)/demo.o
+
+$(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.o,$^) $(call GROUP_LIBS,$(filter %.a,$^)) $(WII_LIBS)
+
+$(BUILD)/boot.dol: $(BUILD)/wiipout3.elf
 	$(WII_ELF2DOL) $< $@
+endif
 
--include $(WII_BUILD)/main.d
-
-wii-dist: $(WII_BUILD)/boot.dol packaging/wii/meta.xml packaging/wii/icon.png LICENSE
+wii-dist: wii packaging/wii/meta.xml packaging/wii/icon.png LICENSE
 	mkdir -p $(WII_DIST)
 	cp $(WII_BUILD)/boot.dol packaging/wii/meta.xml packaging/wii/icon.png LICENSE $(WII_DIST)/
