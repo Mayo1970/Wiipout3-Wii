@@ -18,7 +18,7 @@
 int setenv(const char *name, const char *value, int overwrite);
 #endif
 
-enum { REPORT_FRAMES = 600, SCRATCH_BYTES = 4096, MENU_SETTLE = 20 };
+enum { REPORT_FRAMES = 600, SCRATCH_BYTES = 4096, MENU_SETTLE = 20, RACE_MARK_FRAMES = 1200 };
 
 typedef struct {
     LinkPipe *pipe;
@@ -37,6 +37,8 @@ typedef struct {
     bool entered;               /* race demo: G reached the line */
     LinkPhase sent_phase;       /* where G was when the last ask's pad was read */
     uint32_t race_k, line_frame, starts, start_clock;
+    uint32_t race_frame;       /* the first race's start frame */
+    bool race_mark_reported;
     uint32_t delayed_pad, delayed_unplug;
     LinkControllers delayed_controllers;
     uint32_t checks_seen, checks_menu, checks_bad;
@@ -58,6 +60,11 @@ static void *game_thread(void *arg)
     game->status = machine_g_main(6, game->argv, &link);
     link_pipe_close(game->pipe);
     return NULL;
+}
+
+static void memory_mark(Session *s, const char *phase)
+{
+    if (s->platform->memory) s->platform->memory(s->platform->ctx, phase);
 }
 
 static void say(Session *s, const char *format, ...)
@@ -238,12 +245,19 @@ static const char *field(Session *s)
     if (error) return error;
     if (s->last.starts != s->starts) {
         say(s, "WIIPOUT3: race started at frame %u\n", s->last.frame);
+        if (!s->starts) s->race_frame = s->last.frame;
         s->starts++;
+        memory_mark(s, "race");
+    }
+    if (s->starts && !s->race_mark_reported && s->last.frame >= s->race_frame + RACE_MARK_FRAMES) {
+        s->race_mark_reported = true;
+        memory_mark(s, "race+1200");
     }
     if (demo_race_setup(s->demo) && s->last.phase == PHASE_LINE) s->entered = true;
     if (!s->menu_reported && s->last.phase == PHASE_MENU) {
         say(s, "WIIPOUT3: menu at frame %u\n", s->last.frame);
         s->menu_reported = true;
+        memory_mark(s, "menu");
     }
     if (s->last.frame >= s->next_report) {
         say(s, "WIIPOUT3: G frame %u\n", s->last.frame);
@@ -290,6 +304,7 @@ static const char *run_frames(Session *s)
     char hello;
     if (!io(s, &hello, 1, false) || hello != LINK_GAME_HELLO) return "G did not start";
     say(s, "WIIPOUT3: G started\n");
+    memory_mark(s, "start");
     for (;;) {
         if (s->platform->exit_requested(s->platform->ctx)) return NULL;
         const char *error = s->demo ? field(s) : exchange(s);
@@ -298,6 +313,7 @@ static const char *run_frames(Session *s)
             say(s, "WIIPOUT3: G frame %u\n", s->last.frame);
             s->next_report = s->last.frame + REPORT_FRAMES;
         }
+        memory_mark(s, NULL);
         if (s->demo && demo_over(s->demo, &s->cursor)) return NULL;
         s->platform->frame_wait(s->platform->ctx);
     }
@@ -339,6 +355,8 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     const char *error = run_frames(&s);
     if (error) say(&s, "WIIPOUT3: G stopped: %s\n", error);
     link_pipe_close(s.pipe);
+    /* Before join: the G stack is freed there, and mem_report reads it. */
+    memory_mark(&s, "end");
     platform->join(platform->ctx);
     if (game.status) say(&s, "[G] exited with status %d\n", game.status);
     link_pipe_destroy(s.pipe);

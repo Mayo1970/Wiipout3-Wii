@@ -18,6 +18,8 @@ typedef struct {
     void (*frame_wait)(void *ctx);
     /* One line of progress or log, ending in a newline. */
     void (*report)(void *ctx, const char *line);
+    /* Optional. Phase NULL samples once per frame; a named phase marks a point in the run. */
+    void (*memory)(void *ctx, const char *phase);
 } HostPlatform;
 
 /* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;

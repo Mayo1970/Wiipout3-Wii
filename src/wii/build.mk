@@ -26,11 +26,14 @@ $(BUILD)/wii:
 	mkdir -p $@
 
 ifeq ($(WII_HOST),1)
-$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/mem_report.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o \
-    $(BUILD)/semantic_registry.o $(BUILD)/demo.o
+$(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/mem_report.o $(BUILD)/link_pipe.o \
+    $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -T src/wii/wiipout3.ld -Wl,-Map,$@.map -o $@ $(filter %.o,$^) $(call GROUP_LIBS,$(filter %.a,$^)) $(WII_LIBS)
