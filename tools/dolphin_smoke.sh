@@ -2,6 +2,7 @@
 # Builds the Wii DOL and boots it headless in Dolphin from a FAT32 SD image, then checks the log.
 # Env: SMOKE_MARKER, TIMEOUT, DOLPHIN_IMAGE, SMOKE_ASSETS (data folder), SMOKE_DEMO (.dmo), SMOKE_SHOTS=1 (frame-dump shots).
 # SMOKE_VIDEO=ntsc|ntsc-p|pal|eurgb60 and SMOKE_ASPECT=4:3|16:9 set the console's video settings.
+# SMOKE_GX=0 builds the software rasteriser instead of the GX path.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -61,9 +62,14 @@ if [ "$SHOTS" = 1 ]; then
 	mkdir -p "$ROOT/$OUT/shots" || fail "cannot create shots directory"
 	rm -f "$ROOT/$OUT/shots"/*.png
 fi
+case $(printenv SMOKE_GX) in
+	''|1) ;;
+	0) MAKE_VARS="$MAKE_VARS WII_GX=0" ;;
+	*) printf 'SMOKE FAIL: SMOKE_GX must be 0 or 1\n'; exit 2 ;;
+esac
 
-# Make does not track CC flags, so main.o (the only object with WIIPOUT3_SHOTS) is rebuilt.
-rm -f "$ROOT/$OUT/wii/main.o"
+# Make does not track CC flags, so the objects that test WIIPOUT3_SHOTS or WIIPOUT3_GX are rebuilt.
+rm -f "$ROOT/$OUT/wii/main.o" "$ROOT/$OUT/wii/video.o" "$ROOT/$OUT/wii/gpu_gx.o" "$ROOT/$OUT/game/psyz/gpu.o"
 echo "== Wii smoke build"
 sh "$ROOT/tools/docker-make.sh" wii "WII_BUILD=$OUT" $MAKE_VARS > "$ROOT/$OUT/build.log" 2>&1 \
 	|| fail "Wii build failed (see $OUT/build.log)"
@@ -140,6 +146,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 		kill -9 "$P" 2>/dev/null
 		wait "$P" 2>/dev/null
 	fi
+	# The GX path reads EFB copies back with the CPU, so they must reach RAM, and rewritten textures be hashed whole.
+	GFX_ARGS="$GFX_ARGS -C Graphics.Hacks.EFBToTextureEnable=False -C Graphics.Hacks.DeferEFBCopies=False -C Graphics.Settings.SafeTextureCacheColorSamples=0"
 	dolphin-emu-nogui -p headless -u "$U" $GFX_ARGS $VIDEO_ARGS \
 		-C "Dolphin.DSP.Backend=No Audio Output" \
 		-C "Dolphin.Core.WiiSDCard=True" -C "Dolphin.General.WiiSDCardPath=/tmp/sd.raw" \

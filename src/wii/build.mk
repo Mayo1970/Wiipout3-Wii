@@ -1,8 +1,10 @@
 # Nintendo Wii homebrew: a DOL built with devkitPPC and libogc. `make wii`
 # recurses with the PowerPC compiler, so desktop CC, CFLAGS and SDL never leak in.
 DEVKITPRO ?= /opt/devkitpro
-# Debug objects differ from release ones, so they get their own tree.
-WII_BUILD ?= $(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii)
+# WII_GX=0 keeps the software rasteriser for G's GPU instead of GX.
+WII_GX ?= 1
+# Debug and software-raster objects differ from release ones, so they get their own trees.
+WII_BUILD ?= $(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii)$(if $(filter 0,$(WII_GX)),-soft)
 WII_TOOLS := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-
 # -mrvl predefines __wii__, HW_RVL and GEKKO.
 WII_ARCH := -mrvl -mcpu=750 -meabi -mhard-float
@@ -13,6 +15,9 @@ WII_CC += -DWIIPOUT3_DEBUG
 endif
 ifeq ($(WII_SHOTS),1)
 WII_CC += -DWIIPOUT3_SHOTS
+endif
+ifeq ($(WII_GX),1)
+WII_CC += -DWIIPOUT3_GX
 endif
 WII_LIBS := -L$(DEVKITPRO)/libogc/lib/wii -lwiiuse -lbte -lfat -logc -lm
 WII_ELF2DOL := $(DEVKITPRO)/tools/bin/elf2dol
@@ -32,13 +37,16 @@ ifeq ($(WII_HOST),1)
 $(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/mem_report.h src/wii/video.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h include/wipe/link.h | $(BUILD)/wii
+$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h include/wipe/link.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h include/wipe/gpu.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/link_pipe.o \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/link_pipe.o \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
