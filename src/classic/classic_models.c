@@ -6,6 +6,7 @@
 #include "classic_ot.h"
 #include "shadow_grid.h"
 #include "effects.h"
+#include "asset.h"
 #include "classic_billboards.h"
 #include "classic_wake.h"
 
@@ -168,14 +169,15 @@ void classic_glow_sample(ClassicGlow *state, const DecodedScene *scene, double b
                 unsigned x=box->x & (SCENE_VRAM_W-1);
                 for (unsigned left=box->width; left;) {
                     const unsigned n=SDL_min(left,SCENE_VRAM_W-x);
-                    memcpy(dst,src+x,n*sizeof *src);
+                    /* Stored as PS1 memory, as G's StoreImage does: glow_volume reads it so. */
+                    for (unsigned k=0; k<n; ++k) ship_asset_put16(dst+k*sizeof *src,src[x+k]);
                     dst+=n*sizeof *src;
                     left-=n;
                     x=0;
                 }
             }
             /* GP0 clears the unused half of an odd final transfer word. */
-            if (total&1) state->pixels[total>>1]&=0xffffu;
+            if (total&1) memset((uint8_t *)&state->pixels[total>>1]+2,0,2);
         }
     }
 }

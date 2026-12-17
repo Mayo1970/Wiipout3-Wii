@@ -145,7 +145,6 @@ static void open_tee(const char *root)
 static bool spawn(void *ctx, void *(*entry)(void *), void *arg)
 {
     (void)ctx;
-    (void)entry;
     game_state.stack = memalign(32, G_STACK_BYTES);
     if (!game_state.stack) return false;
     if (LWP_CreateThread(&game_state.thread, entry, arg, game_state.stack, G_STACK_BYTES, G_PRIORITY)) {

@@ -9,6 +9,7 @@
 
 #include "../link_pipe.h"
 #include "../../include/wipe/dev.h"
+#include "../../include/wipe/gpu.h"
 #include "../../include/wipe/link.h"
 #include "../../include/wipe/machine_g.h"
 
@@ -186,7 +187,8 @@ static const char *exchange(Session *s)
             !io(s, (void *)demo_race_ghost(d), setup->ghost_bytes, true))
             return "the machine went away";
     }
-    LinkFrame frame;
+    /* Static: a stopped machine's reason (frame.detail) outlives this call. */
+    static LinkFrame frame;
     const char *error = receive_reply(s, &frame);
     if (error) return error;
     s->last = frame;
@@ -325,7 +327,10 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
         say(&s, "WIIPOUT3: G not started\n");
         return "cannot create the link";
     }
-    GameThread game = {.pipe = s.pipe, .argv = {"wiipout3", (char *)assets, "0", "g", "none", "off"}};
+    /* The Classic preset's colour mode, as the desktop passes it: recordings hash dithered pictures. */
+    char dither[4];
+    snprintf(dither, sizeof dither, "%d", (int)COLOUR_DITHER);
+    GameThread game = {.pipe = s.pipe, .argv = {"wiipout3", (char *)assets, dither, "g", "none", "off"}};
     if (!platform->spawn(platform->ctx, game_thread, &game)) {
         say(&s, "WIIPOUT3: G not started\n");
         link_pipe_destroy(s.pipe);

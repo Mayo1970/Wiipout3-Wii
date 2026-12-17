@@ -8,8 +8,10 @@ int32_t ship_effect_glow_volume(int32_t *brightness, const uint32_t *pixels, int
 {
     int32_t lit = 0;
     for (int32_t i = 0; i < (total >> 1); ++i) {
-        lit += (pixels[i] & mask) == mask;
-        lit += (pixels[i] >> 16 & mask) == mask;
+        /* StoreImage fills PS1 (little-endian) memory, also on big-endian hosts. */
+        const uint32_t pair = ship_asset_u32(&pixels[i]);
+        lit += (pair & mask) == mask;
+        lit += (pair >> 16 & mask) == mask;
     }
     const int32_t count = lit * 0xff / total;
     int32_t value = (int32_t)((uint32_t)count +

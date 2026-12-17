@@ -52,3 +52,7 @@ $(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/link_pipe.h include/wipe/
 wiipout3-replay: $(BUILD)/wiipout3-replay
 $(BUILD)/wiipout3-replay: $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o $(call GROUP_LIBS,$(GAME_MAIN_LIBS)) $(REPLAY_LIBS)
+
+wii-dist: wii packaging/wii/meta.xml packaging/wii/icon.png LICENSE
+	mkdir -p $(WII_DIST)
+	cp $(WII_BUILD)/boot.dol packaging/wii/meta.xml packaging/wii/icon.png LICENSE $(WII_DIST)/
