@@ -71,3 +71,4 @@ fi
 # MSYS_NO_PATHCONV stops Git Bash rewriting mount paths; tr drops CRLF from a Windows checkout.
 MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT:/src" -v "$DISC_DIR:/disc:ro" -v "$OUT_DIR:/out" \
     -e DISC_NAME="$DISC_NAME" -w /src "$IMAGE" sh -c "tr -d '\\r' < tools/data_tool.sh | sh -s -- --container"
+echo "Copy $OUT_DIR to apps/wiipout3/assets/ on the SD card or USB drive."
