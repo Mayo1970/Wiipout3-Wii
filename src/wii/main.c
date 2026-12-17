@@ -209,6 +209,8 @@ extern uint8_t __wii_mem2_start[], __wii_mem2_end[];
 int main(void)
 {
     memset(__wii_mem2_start, 0, (size_t)(__wii_mem2_end - __wii_mem2_start));
+    // The loader's lowmem MEM2 bounds override the linker's __Arena2Lo, so move the arena past the statics.
+    if ((uint8_t *)SYS_GetArena2Lo() < __wii_mem2_end) SYS_SetArena2Lo(__wii_mem2_end);
     video_console();
     WPAD_Init();
     PAD_Init();

@@ -43,17 +43,17 @@ The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 
 ```
 WIIPOUT3: G stack at 0x80aa1160, 256 KB
 WIIPOUT3: G started
-WIIPOUT3: mem start MEM1 free 7869 KB (peak low 7869 KB) MEM2 free 55065 KB (peak low 55065 KB) heap 12591 KB G stack used 16 KB
+WIIPOUT3: mem start MEM1 free 7869 KB (peak low 7869 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 12591 KB G stack used 16 KB
 WIIPOUT3: menu at frame 389
-WIIPOUT3: mem menu MEM1 free 6595 KB (peak low 6097 KB) MEM2 free 55065 KB (peak low 55065 KB) heap 13865 KB G stack used 26 KB
+WIIPOUT3: mem menu MEM1 free 6595 KB (peak low 6097 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 13865 KB G stack used 26 KB
 WIIPOUT3: race started at frame 485
-WIIPOUT3: mem race MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 55065 KB (peak low 55065 KB) heap 14555 KB G stack used 26 KB
-WIIPOUT3: mem race+1200 MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 55065 KB (peak low 55065 KB) heap 14555 KB G stack used 26 KB
+WIIPOUT3: mem race MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 14555 KB G stack used 26 KB
+WIIPOUT3: mem race+1200 MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 14555 KB G stack used 26 KB
 ```
 
 MEM1 free stays above 4 MB at every phase. The lowest point was 5904 KB, in the race.
 
-Open item: the MEM2 free figure (55 MB) is larger than the linker-derived arena (about 31 MB above the statics). The libogc MEM2 arena bounds were not checked on device.
+The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fix, the MEM2 arena starts under the MEM2 statics and reads 55 MB free. `main()` moves `Arena2Lo` to `__wii_mem2_end` at boot. MEM2 free is then 33983 KB: from the statics' end to the arena top, less the IOS buffers.
 
 ## Earlier run with `game` in MEM1 (rejected)
 

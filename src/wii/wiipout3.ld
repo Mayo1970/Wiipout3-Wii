@@ -10,6 +10,6 @@ SECTIONS
         __wii_mem2_end = .;
     }
 }
-/* Arena 2 (MEM2 heap, IOS buffers) starts after them. */
+/* Arena 2 (MEM2 heap, IOS buffers) starts after them; main() also enforces it at run time. */
 __Arena2Lo = __wii_mem2_end;
 INCLUDE rvl.ld
