@@ -27,7 +27,7 @@ Compiler facts for the Wii target (`powerpc-eabi-gcc -mrvl`):
 1. The main thread runs the Wii window loop (`src/wii/`): video, GX present, input, audio output, HOME and power handling.
 2. G runs `machine_g_main()` on a second thread, with a `MachineLink` over `link_pipe` in memory. G's game code runs on its own stack inside that thread (`game_stack.c`).
 3. Both threads have the same priority. They hand over at blocking `link_pipe` calls, so no thread spins.
-4. There are no raster workers. Broadway has one core; `gpu.c` rasterises serially.
+4. There are no raster workers. Broadway has one core; `gpu.c` rasterises serially. Since WP3-16, G's `gpu.c` draws with GX (`src/wii/gpu_gx.c`, see [GX_GPU.md](GX_GPU.md)); G and the window share the GX FIFO in turn, because G only draws between reading an ask and sending its reply.
 
 Reasons:
 
@@ -71,7 +71,7 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 | `src/link_pipe.c` | in-memory link to G |
 | `src/scene/scene.c` | decodes G's scene stream for Classic |
 | `src/classic/classic_{present,models,circuit,sky}.c` | Classic present |
-| `src/gpu.c` as `classic_raster.o` (`-DSHIP_CLASSIC_RASTER`) | Classic software raster (until the GX path, WP3-16) |
+| `src/gpu.c` as `classic_raster.o` (`-DSHIP_CLASSIC_RASTER`) | not linked: the Wii shows G's own picture, which G's `gpu.c` draws with GX (WP3-16) |
 | `src/config.c` | settings file, `video_preset()` |
 | `src/spu.c`, `src/log.c`, `src/semantic_registry.c`, `src/demo.c` | shared with G (one copy) |
 

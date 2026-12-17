@@ -10,6 +10,13 @@
 #include <arm_neon.h>
 #endif
 
+#if defined(WIIPOUT3_GX) && !defined(SHIP_CLASSIC_RASTER)
+#include "wii/gpu_gx.h"
+#define GPU_GX 1
+#else
+#define GPU_GX 0
+#endif
+
 #ifdef SHIP_CLASSIC_RASTER
 #include "classic/classic_raster.h"
 static uint16_t *vram;
@@ -26,10 +33,27 @@ void (*gpu_list_profile)(bool entering);
 static uint8_t    vram_hi[VRAM_W * VRAM_H * 3];
 static ColourMode colour_mode = COLOUR_TRUNCATE;
 
-#ifndef SHIP_CLASSIC_RASTER
-void gpu_set_colour(ColourMode mode) { colour_mode = mode; }
+#if GPU_GX
+/* The Wii GX path draws into the EFB and keeps this VRAM up to date for every reader. */
+__attribute__((constructor)) static void gx_bind(void) { gpu_gx_vram(vram, vram_hi); }
+#endif
 
-void gpu_copy_vram(uint16_t *out) { memcpy(out, vram, sizeof vram); }
+#ifndef SHIP_CLASSIC_RASTER
+void gpu_set_colour(ColourMode mode)
+{
+    colour_mode = mode;
+#if GPU_GX
+    gpu_gx_colour(mode);
+#endif
+}
+
+void gpu_copy_vram(uint16_t *out)
+{
+#if GPU_GX
+    gpu_gx_sync(0, 0, VRAM_W, VRAM_H);
+#endif
+    memcpy(out, vram, sizeof vram);
+}
 
 void (*gpu_texture_hook)(const uint16_t *, int, int, int, int);
 
@@ -863,6 +887,51 @@ static void set_tex_page(uint32_t word)
     page.depth = (int)((word >> 7) & 3);
 }
 
+#if GPU_GX
+static GxArea gx_area(bool check)
+{
+    return (GxArea){area_x0, area_y0, area_x1, area_y1, check};
+}
+
+static GxStyle gx_style(const Style *s)
+{
+    return (GxStyle){s->textured, s->semi, s->raw, s->dither && colour_mode == COLOUR_DITHER,
+                     s->page.depth, s->page.x, s->page.y, s->page.blend, s->clut_x, s->clut_y,
+                     s->u_keep, s->u_set, s->v_keep, s->v_set};
+}
+
+static GxVertex gx_vertex(const Vertex *v)
+{
+    return (GxVertex){v->x, v->y, v->u, v->v, v->c.r, v->c.g, v->c.b};
+}
+
+/* triangle()'s span limit, which drops each triangle on its own. */
+static bool gx_spans(const Vertex *a, const Vertex *b, const Vertex *c)
+{
+    const int x0 = a->x < b->x ? (a->x < c->x ? a->x : c->x) : (b->x < c->x ? b->x : c->x);
+    const int x1 = a->x > b->x ? (a->x > c->x ? a->x : c->x) : (b->x > c->x ? b->x : c->x);
+    const int y0 = a->y < b->y ? (a->y < c->y ? a->y : c->y) : (b->y < c->y ? b->y : c->y);
+    const int y1 = a->y > b->y ? (a->y > c->y ? a->y : c->y) : (b->y > c->y ? b->y : c->y);
+    return x1 - x0 <= 1023 && y1 - y0 <= 511;
+}
+
+/* A quad is triangles (0,1,2) and (1,3,2), which a GX strip of 0,1,2,3 draws too. */
+static bool gx_polygon(const Vertex *v, int verts, const Style *s)
+{
+    const GxStyle style = gx_style(s);
+    const GxArea area = gx_area(s->mask_check);
+    GxVertex g[4];
+    for (int i = 0; i < verts; i++) g[i] = gx_vertex(&v[i]);
+    const bool first = gx_spans(&v[0], &v[1], &v[2]);
+    if (verts == 3) return !first || gpu_gx_poly(g, 3, &style, &area);
+    const bool second = gx_spans(&v[1], &v[3], &v[2]);
+    if (first && second) return gpu_gx_poly(g, 4, &style, &area);
+    if (first) return gpu_gx_poly(g, 3, &style, &area);
+    const GxVertex other[3] = {g[1], g[3], g[2]};
+    return !second || gpu_gx_poly(other, 3, &style, &area);
+}
+#endif
+
 static void draw_polygon(void)
 {
     uint32_t cmd = fifo[0] >> 24;
@@ -890,8 +959,16 @@ static void draw_polygon(void)
 
     s.page = page;
     style_state(&s);
+#if GPU_GX
+    if (gx_polygon(v, verts, &s)) return;
+    const GxArea area = gx_area(s.mask_check);
+    gpu_gx_soft_begin(&area);
+#endif
     triangle(&v[0], &v[1], &v[2], &s);
     if (verts == 4) triangle(&v[1], &v[3], &v[2], &s);
+#if GPU_GX
+    gpu_gx_soft_end(&area);
+#endif
 }
 
 static void draw_rect(void)
@@ -919,7 +996,17 @@ static void draw_rect(void)
     else if (size == 2) { rw = rh = 8; }
     else { rw = rh = 16; }
 
+#if GPU_GX
+    const GxStyle style = gx_style(&s);
+    const GxArea area = gx_area(s.mask_check);
+    const GxVertex corner = {coord(xy) + off_x, coord(xy >> 16) + off_y, u, v, c.r, c.g, c.b};
+    if (gpu_gx_rect(&corner, rw, rh, &style, &area)) return;
+    gpu_gx_soft_begin(&area);
+#endif
     rectangle(coord(xy) + off_x, coord(xy >> 16) + off_y, rw, rh, c, &s, u, v);
+#if GPU_GX
+    gpu_gx_soft_end(&area);
+#endif
 }
 
 /* Lines walk the dominant axis in fixed point: 32 fractional bits for
@@ -954,6 +1041,12 @@ static void line_segment(int x0, int y0, int x1, int y1, Rgb c0, Rgb c1,
     if ((x1 > x0 ? x1 - x0 : x0 - x1) > 1023 ||
         (y1 > y0 ? y1 - y0 : y0 - y1) > 511) return;
 
+#if GPU_GX
+    const GxArea area = gx_area(mask_check);
+    const GxVertex ends[2] = {{x0, y0, 0, 0, c0.r, c0.g, c0.b}, {x1, y1, 0, 0, c1.r, c1.g, c1.b}};
+    if (gpu_gx_line(ends, semi, page.blend, tex_dither && colour_mode == COLOUR_DITHER, &area)) return;
+    gpu_gx_soft_begin(&area);
+#endif
     /* Lines are dithered whenever the draw mode allows, shaded or not. */
     Style s = {.semi = semi, .dither = tex_dither, .page = page};
     style_state(&s);
@@ -998,6 +1091,9 @@ static void line_segment(int x0, int y0, int x1, int y1, Rgb c0, Rgb c1,
         curx += dxdk; cury += dydk;
         curr += drdk; curg += dgdk; curb += dbdk;
     }
+#if GPU_GX
+    gpu_gx_soft_end(&area);
+#endif
 }
 
 /* A polyline keeps taking vertices (each preceded by a colour when shaded)
@@ -1088,6 +1184,10 @@ static void fill_rect(void)
         fill_run(line + x, run, colour, shadow);
         fill_run(line, w - run, colour, shadow);
     }
+#if GPU_GX
+    const GxArea area = gx_area(false);
+    gpu_gx_fill(x, y, w, h, c.r, c.g, c.b, &area);
+#endif
 }
 
 static void copy_vram(void)
@@ -1095,6 +1195,11 @@ static void copy_vram(void)
     int sx = (int)(fifo[1] & 0x3FF), sy = (int)((fifo[1] >> 16) & 0x1FF);
     int dx = (int)(fifo[2] & 0x3FF), dy = (int)((fifo[2] >> 16) & 0x1FF);
     int w = (int)(((fifo[3] - 1) & 0x3FF) + 1), h = (int)((((fifo[3] >> 16) - 1) & 0x1FF) + 1);
+#if GPU_GX
+    /* A copy onto itself changes only mask bits, which the GX path does not keep. */
+    const bool moves = sx != dx || sy != dy;
+    if (moves) gpu_gx_sync(sx, sy, w, h);
+#endif
     const Store st = store_now();
     for (int row = 0; row < h; row++)
         for (int col = 0; col < w; col++) {
@@ -1106,6 +1211,9 @@ static void copy_vram(void)
             else
                 put_at(st, di, v);
         }
+#if GPU_GX
+    if (moves) gpu_gx_written(dx, dy, w, h);
+#endif
     if (gpu_texture_hook) gpu_texture_hook(vram, dx, dy, w, h);
 }
 
@@ -1196,6 +1304,9 @@ static void run_command(void)
         xfer_h = (int)((((fifo[2] >> 16) - 1) & 0x1FF) + 1);
         xfer_col = xfer_row = 0;
         xfer_out = true;
+#if GPU_GX
+        gpu_gx_sync(xfer_x, xfer_y, xfer_w, xfer_h);
+#endif
         return;
     }
 
@@ -1238,6 +1349,9 @@ void gpu_gp0(uint32_t word)
         }
         if (xfer_row >= xfer_h) {
             xfer_in = false;
+#if GPU_GX
+            gpu_gx_written(xfer_x, xfer_y, xfer_w, xfer_h);
+#endif
             if (gpu_texture_hook) gpu_texture_hook(vram, xfer_x, xfer_y, xfer_w, xfer_h);
         }
         return;
@@ -1541,6 +1655,9 @@ static void compose_rows(const void *data, int y, int end)
 
 static void compose_display(uint8_t *rgb, int stride, int x, int y)
 {
+#if GPU_GX
+    gpu_gx_sync(x, y, disp_24bit ? (disp_w * 3 + 1) / 2 : disp_w, disp_h);
+#endif
     DisplayRows rows = {rgb, stride, x, y};
     if (gpu_parallel_rows && disp_h * disp_w >= MIN_SPLIT_PIXELS)
         gpu_parallel_rows(compose_rows, &rows, 0, disp_h);

@@ -27,6 +27,7 @@ The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 
 | Stream audio ring | `audio`, `src/game/str.c` | 512 KiB (524288 B) | MEM2 | Bulk | CD-XA audio ring for movies. |
 | Race packets | `packets` (8), `src/game/game_race_loop.c` | 256 KiB (262144 B) | MEM2 | Bulk | Draw packet buffer. |
 | Output list packets | `packets` (1), `src/game/output_list_render.c` | 32 KiB (33020 B) | MEM2 | Bulk | Draw packet buffer. |
+| GX GPU pool | taken from the MEM2 arena at G's first GX draw, `src/wii/gpu_gx.c` | 12.00 MiB (12582912 B) | MEM2 | Bulk | EFB write-back copy and staging buffer (1.29 MiB each), TLUT ring, texture pages (WP3-16). |
 | Music buffers | none | 0 | reserved MEM2 | Bulk | `src/wii/music_stub.c` decodes nothing. WP3-20 reserves its decode buffers here. |
 | G thread stack | `memalign` in `spawn()`, `src/wii/main.c` | 256 KiB (262144 B) | MEM1 heap | Hot | Stack for G. Measured use: 26 KB. |
 | libogc main stack | `s_mainStack`, libogc | 128 KiB (131072 B) | MEM1 | Hot | Main thread stack. |
@@ -52,6 +53,8 @@ WIIPOUT3: mem race+1200 MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 33983 KB 
 ```
 
 MEM1 free stays above 4 MB at every phase. The lowest point was 5904 KB, in the race.
+
+WP3-16 run (same demo, GX path): MEM1 peak low 3973 KB at the race (3998 KB with `WII_GX=0`), MEM2 free 21695 KB. MEM1 is now under the 4 MB rule in both builds, so the drop came before this task. The WP3-14 present buffers (1 MB picture texture, 256 KB FIFO) are most of it. The GX pool is in MEM2.
 
 The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fix, the MEM2 arena starts under the MEM2 statics and reads 55 MB free. `main()` moves `Arena2Lo` to `__wii_mem2_end` at boot. MEM2 free is then 33983 KB: from the statics' end to the arena top, less the IOS buffers.
 

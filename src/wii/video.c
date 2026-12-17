@@ -1,6 +1,9 @@
 /* GX output for the Wii window: each field's picture is an RGB565 texture, fitted
  * to the VI mode and console aspect, copied into the XFBs that the VI shows in turn. */
 #include "video.h"
+#ifdef WIIPOUT3_GX
+#include "gpu_gx.h"
+#endif
 
 #include <gccore.h>
 #include <malloc.h>
@@ -19,6 +22,8 @@ static uint16_t *texels;
 static uint32_t pic_w, pic_h, tex_w, tex_h;
 static bool have_picture;
 static bool widescreen;
+
+static void window_state(void);
 
 static void clear_xfb(void *buffer)
 {
@@ -67,16 +72,27 @@ bool video_start_gx(void)
     memset(fifo, 0, FIFO_BYTES);
     GX_Init(fifo, FIFO_BYTES);
     const uint32_t w = mode->fbWidth, h = mode->efbHeight;
-    GX_SetViewport(0, 0, w, h, 0, 1);
-    GX_SetScissor(0, 0, w, h);
     const uint32_t lines = GX_SetDispCopyYScale(GX_GetYScaleFactor(h, mode->xfbHeight));
     GX_SetDispCopySrc(0, 0, w, h);
     GX_SetDispCopyDst(w, lines);
-    GX_SetCopyFilter(mode->aa, mode->sample_pattern, GX_TRUE, mode->vfilter);
     GX_SetFieldMode(mode->field_rendering, mode->viHeight == 2 * mode->xfbHeight);
-    GX_SetPixelFmt(mode->aa ? GX_PF_RGBA6_Z24 : GX_PF_RGB8_Z24, GX_ZC_LINEAR);
     GX_SetDispCopyGamma(GX_GM_1_0);
     GX_SetCopyClear((GXColor){0, 0, 0, 255}, GX_MAX_Z24);
+    window_state();
+    // Clears the EFB, so the first field has no stale pixels to copy.
+    GX_CopyDisp(xfb[0], GX_TRUE);
+    GX_DrawDone();
+    return true;
+}
+
+/* The window's GX state. G's GPU path sets its own, so this is set again for every field. */
+static void window_state(void)
+{
+    const uint32_t w = mode->fbWidth, h = mode->efbHeight;
+    GX_SetViewport(0, 0, w, h, 0, 1);
+    GX_SetScissor(0, 0, w, h);
+    GX_SetCopyFilter(mode->aa, mode->sample_pattern, GX_TRUE, mode->vfilter);
+    GX_SetPixelFmt(mode->aa ? GX_PF_RGBA6_Z24 : GX_PF_RGB8_Z24, GX_ZC_LINEAR);
     GX_SetCullMode(GX_CULL_NONE);
     GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
     GX_SetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
@@ -101,10 +117,6 @@ bool video_start_gx(void)
     // Top of the EFB maps to the top of the screen, so picture rows are not flipped.
     guOrtho(projection, 0, h, 0, w, 0, 1);
     GX_LoadProjectionMtx(projection, GX_ORTHOGRAPHIC);
-    // Clears the EFB, so the first field has no stale pixels to copy.
-    GX_CopyDisp(xfb[0], GX_TRUE);
-    GX_DrawDone();
-    return true;
 }
 
 /* RGB24 rows to 4x4 RGB565 tiles, the layout GX reads; padding texels stay black. */
@@ -129,6 +141,26 @@ static void convert_picture(const uint8_t *rgb)
     DCFlushRange(texels, tex_w * tex_h * 2);
     GX_InvalidateTexAll();
 }
+
+#ifdef WIIPOUT3_GX
+/* G's GPU draws into the EFB between fields, so the border around the picture is cleared to black. */
+static void clear_efb(void)
+{
+    const float w = mode->fbWidth, h = mode->efbHeight;
+    GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO);
+    GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+    GX_Position2f32(0, 0);
+    GX_TexCoord2f32(0, 0);
+    GX_Position2f32(w, 0);
+    GX_TexCoord2f32(0, 0);
+    GX_Position2f32(w, h);
+    GX_TexCoord2f32(0, 0);
+    GX_Position2f32(0, h);
+    GX_TexCoord2f32(0, 0);
+    GX_End();
+    GX_SetTevOp(GX_TEVSTAGE0, GX_REPLACE);
+}
+#endif
 
 static void draw_picture(void)
 {
@@ -168,6 +200,13 @@ void video_present(const LinkFrame *frame, const uint8_t *rgb)
         convert_picture(rgb);
         have_picture = true;
     }
+#ifdef WIIPOUT3_GX
+    gpu_gx_yield();
+    window_state();
+    clear_efb();
+#else
+    window_state();
+#endif
     if (have_picture) draw_picture();
     GX_CopyDisp(xfb[back], GX_TRUE);
     GX_DrawDone();
