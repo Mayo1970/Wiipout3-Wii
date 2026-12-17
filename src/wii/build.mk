@@ -22,14 +22,14 @@ wii:
 	    SDL_CFLAGS="$(WII_SDL_CFLAGS)" SDL_LIBS= MUSIC_CODECS=0 \
 	    "$(WII_BUILD)/boot.dol"
 
-ifneq ($(findstring powerpc-eabi,$(CC)),)
 $(BUILD)/wii:
 	mkdir -p $@
 
-$(BUILD)/wii/main.o: src/wii/main.c src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
-	$(CC) $(WARN) $(CFLAGS) -c -o $@ $<
+ifeq ($(WII_HOST),1)
+$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o \
     $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
@@ -39,6 +39,16 @@ $(BUILD)/boot.dol: $(BUILD)/wiipout3.elf
 	$(WII_ELF2DOL) $< $@
 endif
 
-wii-dist: wii packaging/wii/meta.xml packaging/wii/icon.png LICENSE
-	mkdir -p $(WII_DIST)
-	cp $(WII_BUILD)/boot.dol packaging/wii/meta.xml packaging/wii/icon.png LICENSE $(WII_DIST)/
+# The G-only replay for the endian check: the host core on pthreads, with G's
+# objects. Build with WII_HOST=1 and SDL_CFLAGS=-Isrc/wii/shim.
+REPLAY_LIBS ?= -lm -pthread
+REPLAY_HOST_OBJS := $(BUILD)/wii/host.o $(BUILD)/wii/posix_main.o
+$(BUILD)/wii/posix_main.o: src/wii/posix_main.c src/wii/host.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+.PHONY: wiipout3-replay
+wiipout3-replay: $(BUILD)/wiipout3-replay
+$(BUILD)/wiipout3-replay: $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o $(call GROUP_LIBS,$(GAME_MAIN_LIBS)) $(REPLAY_LIBS)

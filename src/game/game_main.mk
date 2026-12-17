@@ -1,4 +1,12 @@
 # Native game entry (retail main 80116128) and staged boot captures.
+# WII_HOST: the Wii source set and stubs (also set by WII_HOST=1 for the native replay tool).
+ifneq ($(findstring powerpc-eabi,$(CC)),)
+WII_HOST := 1
+endif
+ifeq ($(WII_HOST),1)
+# G has no disc import on the Wii or in the replay tool (machine_main.c).
+GAME_GRAPHICS_CFLAGS += -DSHIP_WII_HOST
+endif
 GAME_MAIN_UNITS := game_main game_state game_frontend game_frontend_draw game_frontend_input game_race game_race_loop game_race_menu game_race_physics game_race_draw game_race_trails game_music game_movie nfe_cards executable_data port_settings settings_game
 GAME_MAIN_UNITS += time_trial race_entry recording_browser cdda music_playlist music_decode
 ifeq ($(findstring emcc,$(CC)),)
@@ -6,7 +14,7 @@ GAME_MAIN_UNITS += music_source
 MUSIC_SOURCE_SRCS := src/game/music_source.c
 endif
 GAME_MAIN_HEADERS := src/game/game_main.h src/game/game_state.h src/game/game_race.h src/game/game_race_menu.h src/game/nfe_runtime.h src/game/nfe_cards.h src/game/executable_data.h src/game/cpu_profile.h src/game/race_entry.h src/psyz/card.h $(GAME_LOADING_HEADERS)
-ifneq ($(findstring powerpc-eabi,$(CC)),)
+ifeq ($(WII_HOST),1)
 # The Wii has no music decoder or source until WP3-20; music_stub.c stands in.
 GAME_MAIN_UNITS := $(filter-out music_playlist music_decode music_source,$(GAME_MAIN_UNITS))
 endif
@@ -18,7 +26,7 @@ $(GAME_MAIN_OBJS): $(BUILD)/game/game-main/%.o: src/game/%.c $(GAME_MAIN_HEADERS
 	mkdir -p $(dir $@)
 	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(GAME_UNIT_CFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 $(BUILD)/game/game-main/music_decode.o: $(MUSIC_CONFIG)
-ifneq ($(findstring powerpc-eabi,$(CC)),)
+ifeq ($(WII_HOST),1)
 GAME_MAIN_OBJS += $(BUILD)/game/game-main/music_stub.o
 $(BUILD)/game/game-main/music_stub.o: src/wii/music_stub.c $(GAME_MAIN_HEADERS) src/game/game_main.mk Makefile
 	mkdir -p $(dir $@)
@@ -33,7 +41,7 @@ all: $(BUILD)/game/game-main.a
 GAME_MAIN_LIBS := $(BUILD)/game/game-main.a $(LOADING_TEST_LIBS) $(MODEL_INSTANCE_LIBS) $(BUILD)/game/billboards.a $(BUILD)/game/event-scene-step.a $(EVENT_LIFECYCLE_LIBS) $(BUILD)/game/effect-construction.a $(BUILD)/game/game-movie-core.a $(BUILD)/game/vlc.a
 GAME_MAIN_HOST := src/spu.c src/log.c $(MUSIC_FLAC_SRC)
 GAME_MAIN_RASTER := src/game/raster_worker.c
-ifneq ($(findstring powerpc-eabi,$(CC)),)
+ifeq ($(WII_HOST),1)
 # One Wii core: the raster workers are a no-op stub (WP3-12).
 GAME_MAIN_RASTER := src/wii/raster_worker_stub.c
 endif
