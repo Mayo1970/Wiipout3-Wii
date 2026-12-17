@@ -1,0 +1,27 @@
+/* Portable host for one G machine: runs G on a thread over a LinkPipe, and
+ * replays a recording the way the desktop window does for a solo G. */
+#ifndef SHIP_WII_HOST_H
+#define SHIP_WII_HOST_H
+
+#include <stdbool.h>
+
+#include "../../include/wipe/demo.h"
+
+typedef struct {
+    void *ctx;
+    /* Starts entry(arg) on a thread with room for G; false if it cannot. */
+    bool (*spawn)(void *ctx, void *(*entry)(void *), void *arg);
+    void (*join)(void *ctx);
+    /* True once the user asks to leave. */
+    bool (*exit_requested)(void *ctx);
+    /* Blocks until the next field. */
+    void (*frame_wait)(void *ctx);
+    /* One line of progress or log, ending in a newline. */
+    void (*report)(void *ctx, const char *line);
+} HostPlatform;
+
+/* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;
+ * `*matched` is whether the replay passed (true without a demo). */
+const char *host_run(const HostPlatform *platform, const char *assets, const Demo *demo, bool *matched);
+
+#endif
