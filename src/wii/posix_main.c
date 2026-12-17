@@ -53,7 +53,7 @@ int main(int argc, char **argv)
         return 1;
     }
     pthread_t thread;
-    HostPlatform platform = {&thread, spawn, join, exit_requested, frame_wait, report, NULL};
+    HostPlatform platform = {&thread, spawn, join, exit_requested, frame_wait, report, NULL, NULL};
     bool matched = false;
     const char *error = host_run(&platform, argv[1], demo, &matched);
     demo_close(demo);

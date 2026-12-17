@@ -12,6 +12,7 @@
 #include <wiiuse/wpad.h>
 #include "host.h"
 #include "mem_report.h"
+#include "video.h"
 
 enum { G_STACK_BYTES = 256 << 10, G_PRIORITY = 64, LINE_BYTES = 512 };
 
@@ -47,24 +48,6 @@ static void on_power(void)
     power_requested = 1;
 }
 
-static void video_console(void)
-{
-    VIDEO_Init();
-    GXRModeObj *mode = VIDEO_GetPreferredMode(NULL);
-    // The XFB must be uncached-addressable, hence K0 to K1.
-    void *xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
-    console_init(xfb, 20, 20, mode->fbWidth, mode->xfbHeight, mode->fbWidth * VI_DISPLAY_PIX_SZ);
-    VIDEO_Configure(mode);
-    VIDEO_SetNextFramebuffer(xfb);
-    VIDEO_SetBlack(false);
-    VIDEO_Flush();
-    VIDEO_WaitVSync();
-    // Interlaced modes need a second field before the picture is stable.
-    if (mode->viTVMode & VI_INTERLACE) {
-        VIDEO_WaitVSync();
-    }
-}
-
 /* Scans input and handles power and reset. True when the user asks to leave. */
 static bool exit_requested(void)
 {
@@ -98,6 +81,7 @@ static const char *find_data_root(void)
 /* stdout and stderr go to the console and, line by line, to the Dolphin log
  * (OSReport); debug builds also keep a file on the data drive. */
 static FILE *console;
+static bool console_on = true;
 static FILE *log_file;
 static char line[LINE_BYTES];
 static size_t line_length;
@@ -112,7 +96,7 @@ static void report_line(void)
 static ssize_t tee_write(void *cookie, const char *buf, size_t size)
 {
     (void)cookie;
-    fwrite(buf, 1, size, console);
+    if (console_on) fwrite(buf, 1, size, console);
     if (log_file) fwrite(buf, 1, size, log_file);
     for (size_t i = 0; i < size; i++) {
         if (buf[i] == '\n') {
@@ -177,6 +161,38 @@ static void host_frame_wait(void *ctx)
     VIDEO_WaitVSync();
 }
 
+#ifdef WIIPOUT3_SHOTS
+enum { SHOT_MENU_FIELDS = 180, SHOT_RACE_FIELDS = 600 };
+static uint32_t shot_fields, menu_start, race_start;
+static bool menu_shot_done, race_shot_done;
+
+/* Counts fields from each phase's first field, for the Dolphin smoke shots. */
+static void announce_shots(const LinkFrame *frame)
+{
+    shot_fields++;
+    if (!menu_start && frame->phase == PHASE_MENU) menu_start = shot_fields;
+    if (!race_start && frame->phase == PHASE_RACE) race_start = shot_fields;
+    if (menu_start && !menu_shot_done && shot_fields - menu_start == SHOT_MENU_FIELDS) {
+        menu_shot_done = true;
+        SYS_Report("WIIPOUT3_SHOT menu\n");
+    }
+    if (race_start && !race_shot_done && shot_fields - race_start == SHOT_RACE_FIELDS) {
+        race_shot_done = true;
+        SYS_Report("WIIPOUT3_SHOT race\n");
+        SYS_Report("WIIPOUT3_SHOT done\n");
+    }
+}
+#endif
+
+static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
+{
+    (void)ctx;
+#ifdef WIIPOUT3_SHOTS
+    announce_shots(frame);
+#endif
+    video_present(frame, rgb);
+}
+
 static void host_report(void *ctx, const char *text)
 {
     (void)ctx;
@@ -211,7 +227,7 @@ int main(void)
     memset(__wii_mem2_start, 0, (size_t)(__wii_mem2_end - __wii_mem2_start));
     // The loader's lowmem MEM2 bounds override the linker's __Arena2Lo, so move the arena past the statics.
     if ((uint8_t *)SYS_GetArena2Lo() < __wii_mem2_end) SYS_SetArena2Lo(__wii_mem2_end);
-    video_console();
+    video_init();
     WPAD_Init();
     PAD_Init();
     SYS_SetResetCallback(on_reset);
@@ -232,11 +248,19 @@ int main(void)
 
     Demo *demo = load_autoplay(root);
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
-                                   host_memory};
+                                   host_memory, host_present};
+    if (!video_start_gx()) {
+        printf("Wiipout3: GX setup failed. Press HOME to exit.\n");
+        wait_for_exit();
+        exit(0);
+    }
+    console_on = false;
     bool matched = true;
     const char *error = host_run(&platform, root, demo, &matched);
     if (demo) printf("Wiipout3: replay %s\n", matched ? "matched" : "did not match");
     if (error) {
+        console_on = true;
+        video_show_error_console();
         printf("Wiipout3: %s. Press HOME to exit.\n", error);
         wait_for_exit();
     }

@@ -167,7 +167,8 @@ static void choose_input(Session *s, uint32_t *pad, LinkControllers *devices, ui
 static const char *exchange(Session *s)
 {
     const Demo *d = s->demo;
-    LinkAsk ask = {.scene_picture = d ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
+    const bool present = s->platform->present != NULL;
+    LinkAsk ask = {.scene_picture = d || present ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
     LinkPhase phase = (LinkPhase)s->last.phase;
     if (phase == PHASE_RACE && s->part == DEMO_RACE && s->last.frame == s->line_frame) phase = PHASE_ELSEWHERE;
     s->sent_phase = phase;
@@ -198,6 +199,7 @@ static const char *exchange(Session *s)
     static LinkFrame frame;
     const char *error = receive_reply(s, &frame);
     if (error) return error;
+    if (present) s->platform->present(s->platform->ctx, &frame, frame.picture == LINK_PICTURE_RGB ? s->picture : NULL);
     s->last = frame;
     return NULL;
 }
@@ -327,7 +329,7 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     s.settle = -1;
     s.part = DEMO_BOOT;
     *matched = true;
-    s.picture = demo ? malloc((size_t)LINK_MAX_W * LINK_MAX_H * 3) : NULL;
+    s.picture = demo || platform->present ? malloc((size_t)LINK_MAX_W * LINK_MAX_H * 3) : NULL;
     if (demo) {
         if (demo_session(demo) >= 0) {
             say(&s, "WIIPOUT3: native recordings are not replayed here\n");
