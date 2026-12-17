@@ -107,6 +107,12 @@ You will need:
 | `make wasm` | `build/web/` | Emscripten build. |
 | `make wasm-serve` | serves `build/web` | Runs `wasm` first. |
 | `make compdb` | compilation database | Via `tools/compile_commands.py`. |
+| `make data-tool IMAGE=disc.cue [OUT=dir]` | `build/datatool/assets/` | Runs in Docker. Extracts your disc for the Wii build. See below. |
+
+`make data-tool` runs in Docker and needs no host toolchain. It accepts a CUE with
+its BIN files, or a CHD, of the European SCES-02845 disc. It writes `files/`,
+`music/original/` and `manifest.txt`. Other discs are rejected with a non-zero exit.
+The output goes to `build/datatool/assets` unless `OUT` names another folder.
 
 Variables are overridable on the command line, for example
 `make CC=clang GLSLC=/path/to/glslc`. Other useful ones: `VULKAN_SDK`,

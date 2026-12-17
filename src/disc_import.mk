@@ -36,4 +36,13 @@ $(BUILD)/disc_import.o $(BUILD)/disc_zip.o: CPPFLAGS += -I$(CHDR_SRC)/deps/miniz
 $(BUILD)/disc_zip.o: $(CHDR_SRC)/unity.c
 $(BUILD)/disc_import.o $(BUILD)/disc_setup.o $(BUILD)/disc_source.o $(BUILD)/music_setup.o: WARN += $(SDL_CFLAGS)
 $(BUILD)/music_setup.o: src/music_setup.h src/disc_setup.h src/game/music_source.h
+
+# Headless CLI: wiipout3-data IMAGE OUTDIR extracts a disc without a window.
+DATATOOL_OBJS := $(BUILD)/datatool/main.o $(DISC_IMAGE_OBJS)
+$(BUILD)/wiipout3-data: $(DATATOOL_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(DATATOOL_OBJS) $(SDL_LIBS) $(DISC_FLAC_LIBS) -lm
+$(BUILD)/datatool/main.o: tools/datatool/main.c src/disc_import.h | $(BUILD)/datatool
+	$(CC) $(WARN) $(CPPFLAGS) -Isrc $(CFLAGS) $(SDL_CFLAGS) -c -o $@ $<
+$(BUILD)/datatool:
+	mkdir -p $@
 endif
