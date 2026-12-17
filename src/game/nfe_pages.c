@@ -254,8 +254,14 @@ void ship_frontend_pages_fill(ShipFrontendMenuPage pages[SHIP_FRONTEND_PAGES],
         uint8_t *item = (uint8_t *)&pages[row->page].items[row->item];
         if (row->text != -2) strcpy((char *)item, row->text == -1 ? "" : messages[row->text]);
         if (row->detail != -2) strcpy((char *)item + 0x36, messages[row->detail]);
-        for (unsigned field = 0; field < 10; ++field)
-            if (row->fields[field] != -1) ship_asset_put16(item + item_offsets[field], (uint16_t)row->fields[field]);
+        ShipFrontendMenuItem *native = &pages[row->page].items[row->item];
+        for (unsigned field = 0; field < 10; ++field) {
+            if (row->fields[field] == -1) continue;
+            /* 0xe4 and 0xe6 are the host-order enabled and value fields. */
+            if (field == 8) native->enabled = (int16_t)row->fields[field];
+            else if (field == 9) native->value = (int16_t)row->fields[field];
+            else ship_asset_put16(item + item_offsets[field], (uint16_t)row->fields[field]);
+        }
     }
     static const uint8_t title_offsets[14] = {0, 2, 0x20, 0x22, 0x3e, 0x40, 0x42, 0x44, 0x48, 0x4a, 0x4c, 0x4e, 0x4f, 0x50};
     for (unsigned i = 0; i < sizeof titles / sizeof *titles; ++i) {
@@ -266,6 +272,7 @@ void ship_frontend_pages_fill(ShipFrontendMenuPage pages[SHIP_FRONTEND_PAGES],
         for (unsigned field = 0; field < 14; ++field) {
             if (row->fields[field] == -1) continue;
             if (field == 1 || field >= 11) title[title_offsets[field]] = (uint8_t)row->fields[field];
+            else if (field == 8) pages[row->page].selected = (int16_t)row->fields[field]; /* host order */
             else ship_asset_put16(title + title_offsets[field], (uint16_t)row->fields[field]);
         }
     }

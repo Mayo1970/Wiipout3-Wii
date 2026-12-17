@@ -269,7 +269,7 @@ static void GPU_Enqueue(u_long* packets) {
     for (;;) {
         const u32* words = (const u32*)(header + 1);
         for (u_long i = 0; i < header->len; ++i) {
-            Psyz_GpuWriteGP0(words[i]);
+            Psyz_GpuWriteGP0(psyz_prim_get32(&words[i]));
         }
         if (isendprim(header)) break;
         header = (const OT_TYPE*)nextPrim(header);
@@ -407,7 +407,7 @@ static int psyz_cwb(u32* data, s32 n) {
 #endif
 #ifdef PSYZ_RAW_GPU
     Psyz_GpuBackendGP1(0x04000000u);
-    for (s32 i = 0; i < n; ++i) Psyz_GpuWriteGP0(data[i]);
+    for (s32 i = 0; i < n; ++i) Psyz_GpuWriteGP0(psyz_prim_get32(&data[i]));
     GPU_Flush();
 #else
     if (n > 0) {

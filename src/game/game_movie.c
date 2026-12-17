@@ -204,13 +204,19 @@ static void movie_next(MoviePlayback *play)
         if (clock->next_field < deadline) deadline = clock->next_field;
         ship_psyz_advance_to(deadline);
     }
-    StHEADER header;
-    memcpy(&header, frame.header, sizeof header);
+    const uint8_t *raw = frame.header;
+    StHEADER header = {
+        .id = ship_asset_u16(raw), .type = ship_asset_u16(raw + 2),
+        .secCount = ship_asset_u16(raw + 4), .nSectors = ship_asset_u16(raw + 6),
+        .frameCount = ship_asset_u32(raw + 8), .frameSize = ship_asset_u32(raw + 12),
+        .width = ship_asset_u16(raw + 16), .height = ship_asset_u16(raw + 18),
+        .dummy1 = ship_asset_u32(raw + 20), .dummy2 = ship_asset_u32(raw + 24),
+    };
     CdIntToPos((int32_t)frame.lba, &header.loc);
     ship_movie_accept(&play->movie, &play->fade, &header);
     MovieState *movie = &play->movie;
     movie->vlc_id = !movie->vlc_id;
-    if (ship_mdec_buf_size((const uint16_t *)frame.data) > VLC_WORDS) {
+    if (ship_asset_u16(frame.data) > VLC_WORDS) {
         fprintf(stderr, "[G] movie run-level buffer overflow at frame %d\n", movie->frame);
         abort();
     }
@@ -328,7 +334,9 @@ static int32_t game_movie_play(ShipGame *game, unsigned index, int16_t screen_ad
     for (unsigned i = 0; i < 2; ++i) {
         uint32_t address = i ? 0x8017a600u : 0x8017a57cu;
         const uint8_t *table = ship_executable_at(exe, address, 132);
-        ship_mdec_in(ship_asset_u32(table), (const uint16_t *)(table + 4), 64);
+        uint16_t param[64];
+        for (unsigned k = 0; k < 64; ++k) param[k] = ship_asset_u16(table + 4 + k * 2);
+        ship_mdec_in(ship_asset_u32(table), param, 64);
     }
     VSync(3);
     play.first_tick = ship_psyz_clock()->ticks;

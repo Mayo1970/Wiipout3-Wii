@@ -64,17 +64,20 @@ static inline uint32_t ship_effect_fade(Gte *g, uint32_t color, int32_t fade)
 static inline void ship_effect_four(ShipEffects *ctx, const int32_t points[4][3])
 {
     Gte *g = ctx->renderer->gte;
-    ship_gte_four(g, points, points + 2, ctx->scratch, ctx->scratch + 7);
+    const uint32_t offset[3] = {ctx->scratch[0], ctx->scratch[1], ctx->scratch[2]};
+    uint32_t xy[4];
+    ship_gte_four(g, points, points + 2, offset, xy);
+    for (unsigned k = 0; k < 4; ++k) ctx->scratch[7 + k] = xy[k];
     ctx->scratch[11] = gte_read_data(g, 19);
     ctx->scratch[12] = gte_read_ctrl(g, 31);
 }
 
 static inline void ship_effect_uv(POLY_FT4 *out, const POLY_FT4 *source)
 {
-    memcpy(&out->u0, &source->u0, 4);
-    memcpy(&out->u1, &source->u1, 4);
-    memcpy(&out->u2, &source->u2, 4);
-    memcpy(&out->u3, &source->u3, 4);
+    memcpy(PSYZ_PRIM_AT(out, u0), PSYZ_PRIM_AT(source, u0), 4);
+    memcpy(PSYZ_PRIM_AT(out, u1), PSYZ_PRIM_AT(source, u1), 4);
+    memcpy(PSYZ_PRIM_AT(out, u2), PSYZ_PRIM_AT(source, u2), 4);
+    memcpy(PSYZ_PRIM_AT(out, u3), PSYZ_PRIM_AT(source, u3), 4);
 }
 
 static inline void ship_effect_texture(POLY_FT4 *out, const QuadTextureResource *texture, int blend)

@@ -801,10 +801,10 @@ void ship_scene_classic_sky(const GridPrimitiveSet *grid, const SVECTOR vertices
     for (unsigned i=0;i<SCENE_SKY_SECTORS;++i) {
         const POLY_FT4 *p=&grid->strip[i];
         SceneTextureTile *t=&bank->rim[i].tile;
-        memcpy(&bank->rim[i].shade,&p->r0,4);
+        bank->rim[i].shade=psyz_prim_get32(PSYZ_PRIM_AT(p,r0));
         t->clut=p->clut; t->tpage=p->tpage;
-        memcpy(t->uv,&p->u0,2); memcpy(t->uv+1,&p->u1,2);
-        memcpy(t->uv+2,&p->u2,2); memcpy(t->uv+3,&p->u3,2);
+        t->uv[0]=p->u0|p->v0<<8; t->uv[1]=p->u1|p->v1<<8;
+        t->uv[2]=p->u2|p->v2<<8; t->uv[3]=p->u3|p->v3<<8;
     }
     open_scene.sky_generation=generation;
 }
@@ -1177,11 +1177,11 @@ uint32_t ship_scene_retain_view(const OT_TYPE *tag, const ShipSkyProjection *sky
             /* Trackside TV polygons use the previous display as a direct-color
              * texture. Its pixels are an input even when nobody asked for RGB. */
             const uint32_t *packet = (const uint32_t *)(tag + 1);
-            const unsigned op = packet[0] >> 24;
+            const unsigned op = psyz_prim_get32(packet) >> 24;
             if (!source && prior && prior->skipped_draw && (op & 0xe4) == 0x24) {
                 const unsigned index = 4 + ((op & 0x10) != 0);
                 if (index < n) {
-                    const unsigned page = packet[index] >> 16;
+                    const unsigned page = psyz_prim_get32(packet + index) >> 16;
                     const int x = (page & 15) * 64, y = (page & 16) * 16;
                     if (((page >> 7) & 3) >= 2 && y == prior->display[1] &&
                         x < prior->display[0] + prior->display[2] && x + 256 > prior->display[0])

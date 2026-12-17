@@ -3,6 +3,7 @@
 
 #include "str.h"
 #include "cd.h"
+#include "asset.h"
 #include "wipe/pal.h"
 
 #include <string.h>
@@ -130,8 +131,7 @@ static void decode_xa(const uint8_t *data, uint8_t coding)
             unsigned bit = (unsigned)(blk >> 1) * 8 + (unsigned)(blk & 1) * 4;
 
             for (int i = 0; i < 28; i++) {
-                uint32_t word;
-                memcpy(&word, g + 16 + i * 4, 4);
+                uint32_t word = ship_asset_u32(g + 16 + i * 4);
                 int32_t nibble = (int32_t)((word >> bit) & 0xF);
                 /* Shifts of 13..15 behave as 9 on hardware. */
                 int32_t s = (int32_t)(int16_t)(nibble << 12) >> (shift > 12 ? 9 : shift);

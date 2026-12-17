@@ -2,6 +2,7 @@
  * using the tables the game uploads. The game handles Huffman decoding. */
 
 #include "mdec.h"
+#include "asset.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -174,7 +175,7 @@ void ship_mdec_out(uint32_t *dst, uint32_t words)
             size_t at = fifo_read + i + (size_t)b;
             w |= (uint32_t)(at < fifo_len ? fifo[at] : 0) << (b * 8);
         }
-        dst[i / 4] = w;
+        ship_asset_put32(dst + i / 4, w); /* PS1 memory for LoadImage */
     }
     fifo_read += want;
 }

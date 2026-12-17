@@ -21,6 +21,10 @@ typedef struct {
     uint8_t texture, flags, color[4], reserved[4];
 } ShipTrackFace;
 
+/* Scratchpad layouts hold PS1 memory: kind-3 particles read them back as words. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order little-endian
+#endif
 typedef struct {
     int16_t x, y, z, pad;
     int16_t sx, sy;
@@ -39,10 +43,18 @@ typedef struct {
     ShipTriangleVertex vertex[6];
     uint8_t subdivision[32], indices[36];
 } ShipTriangleWorkspace;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order default
+#endif
 
+/* packed is u | v << 8 on every host. */
 typedef union {
     uint16_t packed;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    struct { uint8_t v, u; } bytes;
+#else
     struct { uint8_t u, v; } bytes;
+#endif
 } ShipClipUV;
 
 typedef struct {
@@ -100,10 +112,9 @@ static inline void ship_renderer_link(ShipOrderingTag *bucket, void *packet)
 {
     /* The tag is the first word of both the native OT entry and the guest
      * 32-bit ordering-table word. */
-    u_long *header = packet;
-    u_long *tag = (u_long *)bucket;
-    header[0] = tag[0];
-    tag[0] = (uintptr_t)packet;
+    OT_TYPE *header = packet;
+    header->tag = bucket->tag;
+    bucket->tag = (uintptr_t)packet;
 }
 
 /* The track buffers are preinitialised FT4/FT3 arrays, as in the game.
@@ -117,7 +128,13 @@ void ship_renderer_triangle(ShipRenderer *ctx, const ShipRenderTriangle *triangl
                             unsigned selector);
 void ship_renderer_clip(ShipRenderer *ctx);
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order little-endian
+#endif
 typedef struct { int16_t sx, sy; uint16_t depth, outside; } ShipModelVertex;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order default
+#endif
 typedef struct { uint32_t rotation[5]; int32_t translation[3]; } ShipModelMatrix;
 typedef struct {
     int16_t (*vertices)[6];

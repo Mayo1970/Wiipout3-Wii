@@ -3,22 +3,33 @@
 
 /* Exact scalar initializers extracted from data/gpu_state_and_display_tables.c.
  * The host linker resolves the native footer link; no runtime patch/copy. */
-const ShipGpuOtagFooter ship_gpu_otag_packet = {
+SHIP_GPU_FOOTER_CONST ShipGpuOtagFooter ship_gpu_otag_packet = {
     .header = {
         .tag = (uintptr_t)((uint32_t)(0x04ffffff) & UINT32_C(0xffffff)),
         .len = (uintptr_t)((uint32_t)(0x04ffffff) >> 24)
     },
     .words = { 0, 0, 0, 0 }
 };
-const ShipGpuOtagFooter ship_gpu_otag_link_packet = {
+SHIP_GPU_FOOTER_CONST ShipGpuOtagFooter ship_gpu_otag_link_packet = {
     .header = {
+#ifdef PSYZ_PRIM_SWAPPED
+        .tag = 0,
+#else
         .tag = (uintptr_t)&ship_gpu_otag_packet,
+#endif
         .len = (uintptr_t)((uint32_t)(0x04ffffff) >> 24)
     },
     .words = { 0x80000000, 0, 0,
         (uint32_t)(2) | ((uint32_t)(1) << 16)
     }
 };
+
+#ifdef PSYZ_PRIM_SWAPPED
+__attribute__((constructor)) static void footer_link(void)
+{
+    ship_gpu_otag_link_packet.header.tag = (uintptr_t)&ship_gpu_otag_packet;
+}
+#endif
 
 const u16 gpu_horizontal_ranges[2][5][2] = {
     { { 0x24e, 0xc4e }, { 0x258, 0xc58 }, { 0x21b, 0xc9b },

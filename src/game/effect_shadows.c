@@ -50,7 +50,7 @@ static void scene_shadow(const Circuit *circuit, const Ship *ship, const POLY_FT
     SceneShadow shadow = {
         .ship = id, .normal = {(int16_t)lroundf(normal[0]), (int16_t)lroundf(normal[1]), (int16_t)lroundf(normal[2])},
         .center = {ship->pos.vx, ship->pos.vy, ship->pos.vz},
-        .uv = { ship_asset_u16(&quads[0].u0), ship_asset_u16(&quads[15].u3) },
+        .uv = { ship_asset_u16(PSYZ_PRIM_AT(&quads[0], u0)), ship_asset_u16(PSYZ_PRIM_AT(&quads[15], u3)) },
         .tpage = quads[0].tpage, .clut = quads[0].clut,
         .rgb = { quads[0].r0, quads[0].g0, quads[0].b0 },
     };

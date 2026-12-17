@@ -121,7 +121,11 @@ static void frontend_sample_pads(ShipGame *game, bool immediate)
             ship_psyz_pad_snapshot(i, snapshot);
             pad = snapshot;
         }
-        ship_controller_record((uint8_t *)&front->pads[i], pad);
+        uint8_t record[10];
+        ship_controller_record(record, pad);
+        /* The record is pad bytes; the frontend struct holds host halfwords. */
+        front->pads[i] = (ShipFrontendPad){ship_asset_u16(record), ship_asset_u16(record + 2), record[4],
+                                           {record[5], record[6], record[7]}, {record[8], record[9]}};
         ship_controller_record(i ? race_secondary_racer->pad_sample : race_primary_racer->pad_sample, pad);
         if (front->pads[i].type == 0x2300 || front->pads[i].type == 0x4100 || front->pads[i].type == 0x7300) {
             front->disconnected[i] = 0;

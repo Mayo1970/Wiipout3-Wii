@@ -57,10 +57,10 @@ static void draw_debris(ShipEffects *ctx, const ShipDebrisEffects *state, uint32
         if (ctx->scratch[12] & 0x80460000u)
             continue;
         if ((ship_scene_on && !full) || verify)
-            scene_debris(ctx, state, i - 1, points, ctx->scratch + 7, verify, 0);
+            scene_debris(ctx, state, i - 1, points, ship_effect_scratch(ctx, 7).w, verify, 0);
         for (unsigned p = 0; p < 2; ++p) {
-            ship_asset_put32(&line[p].r0, ctx->scratch[3 + p * 2]);
-            ship_asset_put32(&line[p].r1, ctx->scratch[4 + p * 2]);
+            ship_asset_put32(PSYZ_PRIM_AT(&line[p], r0), ctx->scratch[3 + p * 2]);
+            ship_asset_put32(PSYZ_PRIM_AT(&line[p], r1), ctx->scratch[4 + p * 2]);
             line[p].x0 = ctx->scratch[7 + p * 2];
             line[p].y0 = ctx->scratch[7 + p * 2] >> 16;
             line[p].x1 = ctx->scratch[8 + p * 2];

@@ -132,6 +132,9 @@ typedef struct {
     int32_t tile_offset;
 } ShipBackdropEffects;
 
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order little-endian
+#endif
 typedef struct {
     ShipRenderer *renderer;
     ViewCamera *camera;
@@ -152,6 +155,18 @@ typedef struct {
     const uint32_t *event_mask;    /* records visited: the ring's mask, 255 retail */
     int32_t dither;
 } ShipEffects;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order default
+#endif
+
+/* Host copy of screen words left in scratch, for readers that take a pointer. */
+typedef struct { uint32_t w[8]; } ShipScratchWords;
+static inline ShipScratchWords ship_effect_scratch(const ShipEffects *ctx, unsigned first)
+{
+    ShipScratchWords out;
+    for (unsigned k = 0; k < 8; ++k) out.w[k] = ctx->scratch[first + k];
+    return out;
+}
 
 typedef struct {
     const int16_t *vertices;

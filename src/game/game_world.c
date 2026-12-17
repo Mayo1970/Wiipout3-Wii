@@ -55,8 +55,8 @@ static void verify_strip(const ShipGameRenderer *game, const Circuit *c, const S
         }
         /* Unsubdivided, unclipped strips have a direct packet witness. */
         if (witness && visible && selector <= 1 && !common && !near) {
-            memcpy(&xy[0], &witness->x0, 4); memcpy(&xy[1], &witness->x1, 4);
-            memcpy(&xy[2], &witness->x2, 4); memcpy(&xy[3], &witness->x3, 4);
+            xy[0] = psyz_prim_get32(PSYZ_PRIM_AT(witness, x0)); xy[1] = psyz_prim_get32(PSYZ_PRIM_AT(witness, x1));
+            xy[2] = psyz_prim_get32(PSYZ_PRIM_AT(witness, x2)); xy[3] = psyz_prim_get32(PSYZ_PRIM_AT(witness, x3));
             witness++;
         }
         for (unsigned k = 0; k < 4; k++) ship_scene_world_projection(xyz[k], xy[k], "track strip");

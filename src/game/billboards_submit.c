@@ -129,10 +129,10 @@ void ship_billboards_submit(ShipRenderer *renderer, ShipBillboards *scene,
             const QuadRecord *record = &scene->records[projected->index];
             setlen(poly, 9);
             setcode(poly, 0x2c);
-            memcpy(&poly->x0, &projected->sxy[0], 4);
-            memcpy(&poly->x1, &projected->sxy[1], 4);
-            memcpy(&poly->x2, &projected->sxy[2], 4);
-            memcpy(&poly->x3, &projected->sxy[3], 4);
+            psyz_prim_put32(PSYZ_PRIM_AT(poly, x0), projected->sxy[0]);
+            psyz_prim_put32(PSYZ_PRIM_AT(poly, x1), projected->sxy[1]);
+            psyz_prim_put32(PSYZ_PRIM_AT(poly, x2), projected->sxy[2]);
+            psyz_prim_put32(PSYZ_PRIM_AT(poly, x3), projected->sxy[3]);
             if (!(record->flags & 0x8000)) continue;
             s32 base = projected->index < scene->loaded ? scene->loaded_texture_base :
                                                         scene->inserted_texture_base;

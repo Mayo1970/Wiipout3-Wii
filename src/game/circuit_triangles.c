@@ -68,8 +68,7 @@ void ship_circuit_draw_batch(const ShipCircuitBatch *batch, ShipRenderer *render
                     { offsetof(POLY_GT3, x0), offsetof(POLY_GT3, x1), offsetof(POLY_GT3, x2) },
                 };
                 for (unsigned k = 0; k < 3; k++) {
-                    uint32_t actual;
-                    memcpy(&actual, packet + xy[kind][k], sizeof actual);
+                    const uint32_t actual = psyz_prim_get32(packet + xy[kind][k]);
                     ship_scene_world_projection(xyz[work->indices[k]], actual, "circuit packet");
                 }
             } else {

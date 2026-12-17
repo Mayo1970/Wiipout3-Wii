@@ -21,7 +21,7 @@ static inline void ship_effect_sprite_check(const ShipEffects *ctx, const int32_
     const SceneEffectCamera camera = ship_scene_effect_camera(ctx->renderer->gte);
     const SceneEffect witness = {.kind = SCENE_EFFECT_PIXELS,
         .sprite.anchor = {anchor[0], anchor[1], anchor[2]}};
-    ship_scene_effect_verify(&camera, &witness, ctx->scratch + 3, site);
+    ship_scene_effect_verify(&camera, &witness, ship_effect_scratch(ctx, 3).w, site);
 }
 
 #endif

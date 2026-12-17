@@ -35,11 +35,11 @@ void ship_startup_clear(const RECT rectangles[2])
 
 void ship_startup_palettes(ShipFrame *frame)
 {
-    u16 colors[16];
+    u8 colors[32]; /* PS1 memory: little-endian halfwords */
     RECT rectangle={800,480,16,1};
-    colors[0]=0;
+    ship_asset_put16(colors,0);
     for(unsigned bit=1;bit<=8;bit<<=1){
-        for(unsigned i=1;i<16;++i)colors[i]=(i&bit)?0x8c63:0;
+        for(unsigned i=1;i<16;++i)ship_asset_put16(colors+i*2,(i&bit)?0x8c63:0);
         ship_frame_upload(frame,&rectangle,colors);
         ++rectangle.y;
     }

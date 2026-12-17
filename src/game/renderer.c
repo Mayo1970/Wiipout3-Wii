@@ -76,14 +76,14 @@ static void emit_track(ShipRenderer *ctx, const ShipTrackFace *face,
     ShipOrderingTag *bucket = index < 1074 ? &ctx->ot[index] : NULL;
     if (!fragment) {
         POLY_FT4 *p = ctx->quads++;
-        memcpy(&p->r0, face->color, 3);
+        memcpy(PSYZ_PRIM_AT(p, r0), face->color, 3);
         p->x0 = corner[0]->sx; p->y0 = corner[0]->sy;
         p->x1 = corner[1]->sx; p->y1 = corner[1]->sy;
         p->x2 = corner[2]->sx; p->y2 = corner[2]->sy;
         p->x3 = corner[3]->sx; p->y3 = corner[3]->sy;
         p->tpage = uv[0]; p->clut = uv[1];
-        memcpy(&p->u0, &uv[2], 2); memcpy(&p->u1, &uv[3], 2);
-        memcpy(&p->u2, &uv[4], 2); memcpy(&p->u3, &uv[5], 2);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u0), uv[2]); psyz_prim_put16(PSYZ_PRIM_AT(p, u1), uv[3]);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u2), uv[4]); psyz_prim_put16(PSYZ_PRIM_AT(p, u3), uv[5]);
         if (bucket) ship_renderer_link(bucket, p);
         return;
     }
@@ -112,14 +112,14 @@ static void emit_track(ShipRenderer *ctx, const ShipTrackFace *face,
         unsigned i0 = order[fragment - 1][i][0];
         unsigned i1 = order[fragment - 1][i][1];
         unsigned i2 = order[fragment - 1][i][2];
-        memcpy(&p->r0, face->color, 3);
+        memcpy(PSYZ_PRIM_AT(p, r0), face->color, 3);
         p->x0 = vertices[i0]->sx; p->y0 = vertices[i0]->sy;
         p->x1 = vertices[i1]->sx; p->y1 = vertices[i1]->sy;
         p->x2 = vertices[i2]->sx; p->y2 = vertices[i2]->sy;
         p->tpage = uv[0]; p->clut = uv[1];
-        memcpy(&p->u0, &texcoords[i0], 2);
-        memcpy(&p->u1, &texcoords[i1], 2);
-        memcpy(&p->u2, &texcoords[i2], 2);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u0), texcoords[i0]);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u1), texcoords[i1]);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u2), texcoords[i2]);
         if (bucket) ship_renderer_link(bucket, p);
     }
 }
@@ -201,8 +201,8 @@ static void emit_triangle(ShipRenderer *ctx, const ShipTriangleVertex *const v[3
     switch (flags >> 6) {
     case 0: {
         POLY_F3 *p = (POLY_F3 *)ctx->packets;
-        memcpy(&p->r0, &ctx->triangle_workspace->vertex[0].color, 4);
-        memcpy(&p->x0, &v[0]->sxy, 4); memcpy(&p->x1, &v[1]->sxy, 4); memcpy(&p->x2, &v[2]->sxy, 4);
+        memcpy(PSYZ_PRIM_AT(p, r0), &ctx->triangle_workspace->vertex[0].color, 4);
+        psyz_prim_put32(PSYZ_PRIM_AT(p, x0), v[0]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x1), v[1]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x2), v[2]->sxy);
         setPolyF3(p);
         if (flags & 4) { setSemiTrans(p, 1); }
         ship_renderer_link(bucket, p);
@@ -212,9 +212,9 @@ static void emit_triangle(ShipRenderer *ctx, const ShipTriangleVertex *const v[3
     case 1: {
         POLY_FT3 *p = (POLY_FT3 *)ctx->packets;
         p->tpage = (uint16_t)texture; p->clut = (uint16_t)(texture >> 16);
-        memcpy(&p->u0, &v[0]->uv, 2); memcpy(&p->u1, &v[1]->uv, 2); memcpy(&p->u2, &v[2]->uv, 2);
-        memcpy(&p->r0, &ctx->triangle_workspace->vertex[0].color, 4);
-        memcpy(&p->x0, &v[0]->sxy, 4); memcpy(&p->x1, &v[1]->sxy, 4); memcpy(&p->x2, &v[2]->sxy, 4);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u0), v[0]->uv); psyz_prim_put16(PSYZ_PRIM_AT(p, u1), v[1]->uv); psyz_prim_put16(PSYZ_PRIM_AT(p, u2), v[2]->uv);
+        memcpy(PSYZ_PRIM_AT(p, r0), &ctx->triangle_workspace->vertex[0].color, 4);
+        psyz_prim_put32(PSYZ_PRIM_AT(p, x0), v[0]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x1), v[1]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x2), v[2]->sxy);
         setPolyFT3(p);
         if (flags & 4) { setSemiTrans(p, 1); }
         ship_renderer_link(bucket, p);
@@ -223,8 +223,8 @@ static void emit_triangle(ShipRenderer *ctx, const ShipTriangleVertex *const v[3
     }
     case 2: {
         POLY_G3 *p = (POLY_G3 *)ctx->packets;
-        memcpy(&p->r0, &v[0]->color, 4); memcpy(&p->r1, &v[1]->color, 4); memcpy(&p->r2, &v[2]->color, 4);
-        memcpy(&p->x0, &v[0]->sxy, 4); memcpy(&p->x1, &v[1]->sxy, 4); memcpy(&p->x2, &v[2]->sxy, 4);
+        memcpy(PSYZ_PRIM_AT(p, r0), &v[0]->color, 4); memcpy(PSYZ_PRIM_AT(p, r1), &v[1]->color, 4); memcpy(PSYZ_PRIM_AT(p, r2), &v[2]->color, 4);
+        psyz_prim_put32(PSYZ_PRIM_AT(p, x0), v[0]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x1), v[1]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x2), v[2]->sxy);
         setPolyG3(p);
         if (flags & 4) { setSemiTrans(p, 1); }
         ship_renderer_link(bucket, p);
@@ -234,9 +234,9 @@ static void emit_triangle(ShipRenderer *ctx, const ShipTriangleVertex *const v[3
     case 3: {
         POLY_GT3 *p = (POLY_GT3 *)ctx->packets;
         p->tpage = (uint16_t)texture; p->clut = (uint16_t)(texture >> 16);
-        memcpy(&p->u0, &v[0]->uv, 2); memcpy(&p->u1, &v[1]->uv, 2); memcpy(&p->u2, &v[2]->uv, 2);
-        memcpy(&p->r0, &v[0]->color, 4); memcpy(&p->r1, &v[1]->color, 4); memcpy(&p->r2, &v[2]->color, 4);
-        memcpy(&p->x0, &v[0]->sxy, 4); memcpy(&p->x1, &v[1]->sxy, 4); memcpy(&p->x2, &v[2]->sxy, 4);
+        psyz_prim_put16(PSYZ_PRIM_AT(p, u0), v[0]->uv); psyz_prim_put16(PSYZ_PRIM_AT(p, u1), v[1]->uv); psyz_prim_put16(PSYZ_PRIM_AT(p, u2), v[2]->uv);
+        memcpy(PSYZ_PRIM_AT(p, r0), &v[0]->color, 4); memcpy(PSYZ_PRIM_AT(p, r1), &v[1]->color, 4); memcpy(PSYZ_PRIM_AT(p, r2), &v[2]->color, 4);
+        psyz_prim_put32(PSYZ_PRIM_AT(p, x0), v[0]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x1), v[1]->sxy); psyz_prim_put32(PSYZ_PRIM_AT(p, x2), v[2]->sxy);
         setPolyGT3(p);
         if (flags & 4) { setSemiTrans(p, 1); }
         ship_renderer_link(bucket, p);
