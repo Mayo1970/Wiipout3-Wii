@@ -1,7 +1,7 @@
 /* Game machine transport. No interpreter, guest RAM, or guest linker script. */
 #define _GNU_SOURCE
 #include "game_main.h"
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__wii__)
 #include "../disc_import.h"
 #endif
 #include "asset.h"
@@ -1099,7 +1099,7 @@ int machine_g_main(int argc, char **argv, const MachineLink *link)
     spu_write_reg_hook = capture_spu_reg;
     spu_write_ram_hook = capture_spu_ram;
     log_install();
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__wii__)
     const char *image_path = getenv("SHIP3OUT_GAME_IMAGE");
     if (image_path && *image_path) {
         ShipDisc disc = {0};
