@@ -61,28 +61,32 @@ static void record_sky(const ShipRenderer *renderer, const GridPrimitiveSet *rec
                 draw.flags = SCENE_DRAW_TEXTURED;
                 draw.tpage = strip->tpage;
                 draw.clut = strip->clut;
-                const uint8_t *uv[4] = { &strip->u0, &strip->u1, &strip->u2, &strip->u3 };
+                const uint8_t *uv[4] = { PSYZ_PRIM_AT(strip, u0), PSYZ_PRIM_AT(strip, u1),
+                                         PSYZ_PRIM_AT(strip, u2), PSYZ_PRIM_AT(strip, u3) };
                 for (unsigned k = 0; k < 4; k++) {
                     draw.uv[k] = uv[k][0] | (uint16_t)uv[k][1] << 8;
-                    memcpy(draw.color[k], &strip->r0, 3);
+                    memcpy(draw.color[k], PSYZ_PRIM_AT(strip, r0), 3);
                 }
                 if (check && retail) {
-                    xy[0] = &strip->x0; xy[1] = &strip->x1; xy[2] = &strip->x2; xy[3] = &strip->x3;
+                    xy[0] = PSYZ_PRIM_AT(strip, x0); xy[1] = PSYZ_PRIM_AT(strip, x1);
+                    xy[2] = PSYZ_PRIM_AT(strip, x2); xy[3] = PSYZ_PRIM_AT(strip, x3);
                 }
             } else {
-                for (unsigned k = 0; k < 4; k++)
-                    memcpy(draw.color[k], &scene_sky_colors[k < 2 ? color0 : color1][col + (k & 1)], 3);
+                for (unsigned k = 0; k < 4; k++) {
+                    const uint32_t rgb = scene_sky_colors[k < 2 ? color0 : color1][col + (k & 1)];
+                    for (unsigned c = 0; c < 3; c++) draw.color[k][c] = (uint8_t)(rgb >> (c * 8));
+                }
                 if (check && retail) {
                     const POLY_G4 *grid = &rec->grid[row][col];
-                    xy[0] = &grid->x0; xy[1] = &grid->x1; xy[2] = &grid->x2; xy[3] = &grid->x3;
+                    xy[0] = PSYZ_PRIM_AT(grid, x0); xy[1] = PSYZ_PRIM_AT(grid, x1);
+                    xy[2] = PSYZ_PRIM_AT(grid, x2); xy[3] = PSYZ_PRIM_AT(grid, x3);
                 }
             }
             int32_t xyz[4][3];
             for (unsigned k = 0; k < 4; k++) {
                 xyz[k][0] = corner[k]->vx; xyz[k][1] = corner[k]->vy; xyz[k][2] = corner[k]->vz;
                 if (check && retail) {
-                    uint32_t actual;
-                    memcpy(&actual, xy[k], 4);
+                    const uint32_t actual = psyz_prim_get32(xy[k]);
                     scene_vertex(&gte, corner[k]);
                     gte_execute(&gte, 0x4a180001);
                     ship_scene_projection(gte_read_data(&gte, 14), actual, "sky");
@@ -107,35 +111,35 @@ static void project_sky(Gte *gte, GridPrimitiveSet *rec, int cell)
     u32 *colour1;
     for (row = 0; row < 25; row = next) {
         node = &rec->strip[(cell + row) & 63];
-        s32 *d0, *d1, *d2, *d3;
+        u_char *d0, *d1, *d2, *d3;
         g4 = &rec->grid[row][0];
         k = (row + cell) & 0x3f;
         colour0 = scene_sky_colors[k];
         colour1 = scene_sky_colors[(k + 1) & 0x3f];
         row0 = scene_sky_vertices[row];
         row1 = scene_sky_vertices[row + 1];
-        d0 = (s32 *)&node->x0;
-        d1 = (s32 *)&node->x1;
-        d2 = (s32 *)&node->x2;
-        d3 = (s32 *)&node->x3;
+        d0 = PSYZ_PRIM_AT(node, x0);
+        d1 = PSYZ_PRIM_AT(node, x1);
+        d2 = PSYZ_PRIM_AT(node, x2);
+        d3 = PSYZ_PRIM_AT(node, x3);
         next = row + 1;
         for (col = 6; col >= 0; col--) {
             scene_vertex(gte, row0++);
             gte_execute(gte, 0x4a180001);
-            *(u32 *)&g4->r0 = *colour0;
-            { u32 xy = gte_read_data(gte, 14); memcpy((s32 *)&g4->x0, &xy, 4); }
+            psyz_prim_put32(PSYZ_PRIM_AT(g4, r0), *colour0);
+            { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(PSYZ_PRIM_AT(g4, x0), xy); }
             scene_vertex(gte, row1);
             gte_execute(gte, 0x4a180001);
-            *(u32 *)&g4->r2 = *colour1;
-            { u32 xy = gte_read_data(gte, 14); memcpy((s32 *)&g4->x2, &xy, 4); }
+            psyz_prim_put32(PSYZ_PRIM_AT(g4, r2), *colour1);
+            { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(PSYZ_PRIM_AT(g4, x2), xy); }
             scene_vertex(gte, row0);
             gte_execute(gte, 0x4a180001);
-            *(u32 *)&g4->r1 = *++colour0;
-            { u32 xy = gte_read_data(gte, 14); memcpy((s32 *)&g4->x1, &xy, 4); }
+            psyz_prim_put32(PSYZ_PRIM_AT(g4, r1), *++colour0);
+            { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(PSYZ_PRIM_AT(g4, x1), xy); }
             scene_vertex(gte, ++row1);
             gte_execute(gte, 0x4a180001);
-            *(u32 *)&g4->r3 = *++colour1;
-            { u32 xy = gte_read_data(gte, 14); memcpy((s32 *)&g4->x3, &xy, 4); }
+            psyz_prim_put32(PSYZ_PRIM_AT(g4, r3), *++colour1);
+            { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(PSYZ_PRIM_AT(g4, x3), xy); }
             g4++;
         }
         row0++;
@@ -143,17 +147,17 @@ static void project_sky(Gte *gte, GridPrimitiveSet *rec, int cell)
         scene_vertex(gte, row0);
         gte_execute(gte, 0x4a180001);
         row0++;
-        { u32 xy = gte_read_data(gte, 14); memcpy(d0, &xy, 4); }
+        { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(d0, xy); }
         scene_vertex(gte, row0);
         gte_execute(gte, 0x4a180001);
-        { u32 xy = gte_read_data(gte, 14); memcpy(d1, &xy, 4); }
+        { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(d1, xy); }
         scene_vertex(gte, row1);
         gte_execute(gte, 0x4a180001);
         row1++;
-        { u32 xy = gte_read_data(gte, 14); memcpy(d2, &xy, 4); }
+        { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(d2, xy); }
         scene_vertex(gte, row1);
         gte_execute(gte, 0x4a180001);
-        { u32 xy = gte_read_data(gte, 14); memcpy(d3, &xy, 4); }
+        { u32 xy = gte_read_data(gte, 14); psyz_prim_put32(d3, xy); }
     }
 }
 
@@ -161,6 +165,14 @@ void ship_sky_materialize(ShipSkyProjection *sky, GridPrimitiveSet *rec)
 {
     project_sky(&sky->gte, rec, sky->cell);
     sky->pending = false;
+}
+
+/* Primitive words are PS1 memory; GP0 takes host values. */
+static void redraw_words(const void *packet, unsigned count)
+{
+    uint32_t words[9];
+    for (unsigned i = 0; i < count; i++) words[i] = psyz_prim_get32((const u_char *)packet + i * 4);
+    gpu_gp0_list(words, (int)count);
 }
 
 void ship_sky_redraw(const ShipClassicSky *saved)
@@ -173,9 +185,9 @@ void ship_sky_redraw(const ShipClassicSky *saved)
     project_sky(&gte, &scratch, saved->sky.cell);
     for (int row = 0; row < 25; row++)
         for (int col = 0; col < 7; col++)
-            gpu_gp0_list((const uint32_t *)((const OT_TYPE *)&scratch.grid[row][col] + 1), 8);
+            redraw_words((const OT_TYPE *)&scratch.grid[row][col] + 1, 8);
     for (int row = 0; row < 25; row++)
-        gpu_gp0_list((const uint32_t *)((const OT_TYPE *)&scratch.strip[(saved->sky.cell + row) & 63] + 1), 9);
+        redraw_words((const OT_TYPE *)&scratch.strip[(saved->sky.cell + row) & 63] + 1, 9);
 }
 
 void ship_scene_submit(ShipRenderer *renderer, GridPrimitiveSet *rec,

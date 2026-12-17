@@ -143,7 +143,7 @@ static void draw_events(ShipEffects *ctx, const ShipEffectBirths *births, uint32
                     if (smoke && !extra && remastered)
                         color = ship_effect_fade(g, record->src_word, record->word_24);
                     if (observe && !full)
-                        scene_event(ctx, i, anchor, textured ? packet : NULL, color, size, ctx->scratch + 3, 0);
+                        scene_event(ctx, i, anchor, textured ? packet : NULL, color, size, ship_effect_scratch(ctx, 3).w, 0);
                     else if (verify)
                         ship_effect_sprite_check(ctx, anchor, "event sprite");
                 }
@@ -163,7 +163,7 @@ static void draw_events(ShipEffects *ctx, const ShipEffectBirths *births, uint32
                     line->x0 = line->x1 = ctx->scratch[3];
                     line->y0 = line->y1 = ctx->scratch[3] >> 16;
                     ship_renderer_link(renderer->ot + (ctx->scratch[4] >> 6), line);
-                    if (observe && !full) scene_spark(ctx, i, anchor, ctx->scratch + 3, 0);
+                    if (observe && !full) scene_spark(ctx, i, anchor, ship_effect_scratch(ctx, 3).w, 0);
                     else if (verify) ship_effect_sprite_check(ctx, anchor, "event spark");
                     record->pad_2c = 0;
                 }

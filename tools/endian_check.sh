@@ -1,11 +1,9 @@
 #!/bin/sh
-# Runs the asset capture checks little-endian (native) and big-endian (32-bit
-# PowerPC under qemu-user) against one retail import and prints a table.
-# Run from the repo root on the host. Env: WIIPOUT3_DISC (the .cue),
-# WIIPOUT3_ENDIAN_IMAGE. Everything is written under build/endian/.
+# Replays tests/demos/race1.dmo natively (little-endian) and as 32-bit PowerPC
+# (big-endian, qemu-user); each must match all of the demo's picture checks.
+# Run from the repo root. Env: WIIPOUT3_DISC (.cue), WIIPOUT3_ENDIAN_IMAGE.
 set -eu
 
-# Container side: SDL3 for both hosts, the disc import, then every check.
 container() {
     OUT=/src/build/endian
     export HOME=$OUT/home XDG_DATA_HOME=$OUT/xdg SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy
@@ -38,79 +36,51 @@ container() {
         cmake --build "$dir/sdl-build" -j"$(nproc)" >> "$dir/sdl-build.log" 2>&1
         cmake --install "$dir/sdl-build" >> "$dir/sdl-build.log" 2>&1
     }
-    # The Windows checkout has CRLF endings, which break direct execution of
-    # shebang scripts such as tools/check_capture.sh. Build from an LF copy;
-    # mtimes are kept so existing objects stay up to date.
-    mirror_tree() {
-        T=$OUT/tree
-        rm -rf "$T"
-        mkdir -p "$T"
-        (cd /src && tar --exclude=./build --exclude=./.git -cf - .) | tar -xf - -C "$T"
-        (cd "$T" && find . -type f) | while IFS= read -r f; do
-            if grep -Iq . "$T/$f" && grep -q "$(printf '\r')" "$T/$f"; then
-                sed -i 's/\r$//' "$T/$f"
-                touch -r "/src/$f" "$T/$f"
-            fi
-        done
-    }
-    mirror_tree
+    # A Windows checkout has CRLF endings, which break the build's shell scripts.
+    # Build from an LF copy; mtimes are kept so existing objects stay current.
+    T=$OUT/tree
+    rm -rf "$T"
+    mkdir -p "$T"
+    (cd /src && tar --exclude=./build --exclude=./.git -cf - .) | tar -xf - -C "$T"
+    (cd "$T" && grep -rlI "$(printf '\r')" . || true) | while IFS= read -r f; do
+        sed -i 's/\r$//' "$T/$f"
+        touch -r "/src/$f" "$T/$f"
+    done
     mkdir -p "$OUT/le" "$OUT/be"
     sdl_build "$OUT/le"
     sdl_build "$OUT/be" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=powerpc \
         -DCMAKE_C_COMPILER=powerpc-linux-gnu-gcc
 
-    LE_CF="-I$OUT/le/sdl/include"
-    LE_LIBS="$OUT/le/sdl/lib/libSDL3.a -lm -ldl -lpthread"
-    BE_CF="-I$OUT/be/sdl/include"
-    BE_LIBS="$OUT/be/sdl/lib/libSDL3.a -lm -ldl -lpthread"
-    make_le() { make -C "$OUT/tree" BUILD="$OUT/le" MUSIC_CODECS=0 SDL_CFLAGS="$LE_CF" SDL_LIBS="$LE_LIBS" "$@"; }
-    # Sanitizer flags are dropped for PowerPC (see ppc-cc); the runner executes under qemu.
-    make_be() { make -C "$OUT/tree" BUILD="$OUT/be" MUSIC_CODECS=0 SDL_CFLAGS="$BE_CF" SDL_LIBS="$BE_LIBS" \
-        CC="sh /src/tools/endian_docker/ppc-cc" AR=powerpc-linux-gnu-ar \
-        CHECK_RUNNER="sh /src/tools/endian_docker/ppc-run" "$@"; }
+    J=$(nproc)
+    make -j"$J" -C "$T" BUILD="$OUT/le" MUSIC_CODECS=0 SDL_CFLAGS="-I$OUT/le/sdl/include" \
+        SDL_LIBS="$OUT/le/sdl/lib/libSDL3.a -lm -ldl -lpthread" "$OUT/le/ship3out" > "$OUT/logs/le-build.log" 2>&1 \
+        || { tail -n 20 "$OUT/logs/le-build.log"; exit 2; }
+    # PowerPC has no lock-free 64-bit atomics; libatomic supplies them.
+    make -j"$J" -C "$T" BUILD="$OUT/be" MUSIC_CODECS=0 SDL_CFLAGS="-I$OUT/be/sdl/include" \
+        SDL_LIBS="$OUT/be/sdl/lib/libSDL3.a -lm -ldl -lpthread -latomic" \
+        CC=powerpc-linux-gnu-gcc AR=powerpc-linux-gnu-ar "$OUT/be/ship3out" > "$OUT/logs/be-build.log" 2>&1 \
+        || { tail -n 20 "$OUT/logs/be-build.log"; exit 2; }
 
-    make_le "$OUT/le/ship3out"
     ASSETS=$XDG_DATA_HOME/ship3out/assets
     if [ ! -f "$ASSETS/manifest.txt" ]; then
         "$OUT/le/ship3out" --import "/disc/$DISC_NAME" --assets "$ASSETS" > "$OUT/logs/import.log" 2>&1 \
             || { cat "$OUT/logs/import.log"; echo "disc import failed" >&2; exit 2; }
     fi
 
-    # Asset capture aggregates from the Makefile (RUN_CAPTURE / RUN_ASSET_CHECK).
-    TARGETS="check-game-boot check-game-boot-split check-game-archive check-game-circuit
-        check-game-models check-game-race-assets check-game-race-resources
-        check-game-racer-construction check-game-runtime check-game-scene-models
-        check-game-ship-construction check-game-text-resources check-game-texture-store
-        check-race-prepare check-route-markers check-game-loading-screen
-        check-game-race-restart check-game-record-name check-nfe-state check-mdec check-vlc"
-
-    # PASS, FAIL or skipped-77, from make's status and the skip marker it leaves.
-    run_target() { # SIDE TARGET
-        side=$1 t=$2
-        dir=$OUT/$side
-        rm -f "$dir/skipped-checks/$t"
-        if "make_$side" "$t" > "$OUT/logs/$side-$t.log" 2>&1; then
-            if [ -e "$dir/skipped-checks/$t" ]; then echo skipped-77; else echo PASS; fi
-        else
-            echo FAIL
-        fi
-    }
+    REPLAY="--isolated --headless --turbo --fps pal --view classic --assets $ASSETS --replay tests/demos/race1.dmo"
+    cd "$T"
+    "$OUT/le/ship3out" $REPLAY > "$OUT/logs/le-replay.log" 2>&1 || true
+    qemu-ppc -L /usr/powerpc-linux-gnu "$OUT/be/ship3out" $REPLAY > "$OUT/logs/be-replay.log" 2>&1 || true
 
     bad=0
-    printf '\n%-30s %-12s %-12s\n' check LE BE
-    for t in $TARGETS; do
-        le=$(run_target le "$t")
-        be=$(run_target be "$t")
-        printf '%-30s %-12s %-12s\n' "$t" "$le" "$be"
-        if [ "$le" = PASS ] && [ "$be" = FAIL ]; then
-            bad=1
-            echo "--- $t BE first lines:"
-            grep -v '^make\[' "$OUT/logs/be-$t.log" | head -n 5 | sed 's/^/    /'
-        fi
+    printf '\n%-20s %s\n' host result
+    for side in le be; do
+        line=$(grep 'demo: .*checkpoints' "$OUT/logs/$side-replay.log" | tail -n 1)
+        case $line in *"all matching"*) r=PASS ;; *) r=FAIL; bad=1 ;; esac
+        printf '%-20s %s: %s\n' "$side" "$r" "${line#*demo: }"
     done
-    echo
-    if [ "$bad" -ne 0 ]; then echo "RESULT: big-endian failures where little-endian passed"; exit 1; fi
-    echo "RESULT: no big-endian failure where little-endian passed"
+    [ "$bad" -eq 0 ] || { echo "RESULT: race1.dmo does not replay on every host"; exit 1; }
+    echo "RESULT: race1.dmo replays with every picture check matching on both hosts"
 }
 
 if [ "${1:-}" = --container ]; then
@@ -125,6 +95,9 @@ DISC="${WIIPOUT3_DISC:-/d/Repos/Misc/Wipeout3/WipEout 3 - Special Edition (Europ
 DISC_DIR="$(cd "$(dirname "$DISC")" && pwd)"
 DISC_NAME="$(basename "$DISC")"
 mkdir -p "$ROOT/build/endian"
-# MSYS_NO_PATHCONV stops Git Bash from rewriting the mount paths.
+if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
+    docker build -t "$IMAGE" "$ROOT/tools/endian_docker"
+fi
+# MSYS_NO_PATHCONV stops Git Bash rewriting mount paths; tr drops CRLF from a Windows checkout.
 MSYS_NO_PATHCONV=1 exec docker run --rm -v "$ROOT:/src" -v "$DISC_DIR:/disc:ro" \
-    -e DISC_NAME="$DISC_NAME" -w /src "$IMAGE" sh tools/endian_check.sh --container
+    -e DISC_NAME="$DISC_NAME" -w /src "$IMAGE" sh -c "tr -d '\\r' < tools/endian_check.sh | sh -s -- --container"

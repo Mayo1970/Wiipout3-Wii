@@ -134,7 +134,7 @@ static void draw_particles(ShipEffects *ctx, uint32_t pool)
         ship_renderer_link(renderer->ot + (depth >> 7), poly);
         if (observe) {
             ship_scene_effect_ft4(&draw, poly);
-            scene_particle(ctx, record, i, &draw, ctx->scratch + 3, 0);
+            scene_particle(ctx, record, i, &draw, ship_effect_scratch(ctx, 3).w, 0);
         } else if (verify) {
             ship_effect_sprite_check(ctx, draw.sprite.anchor, "particle");
         }

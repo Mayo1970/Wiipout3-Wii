@@ -154,7 +154,7 @@ static void race_ship_full(ShipGame *game, unsigned index, bool record)
     } else {
         uint8_t rgb[4] = {color[0], color[1], color[2], 0};
         ship_colour(ship, race->wrecks[index], race->models.phases[index], race->timing.ticks, rgb);
-        memcpy(&tint, rgb, 4);
+        tint = ship_asset_u32(rgb);
         ship_model_queue_push(&game->game_renderer, &race->model_queue,
                               race->models.slots[selected * 3 + 1].model, 1, tint, owner ? owner + 1 : 0);
         ship_model_queue_push(&game->game_renderer, &race->model_queue,
@@ -183,8 +183,8 @@ static void scene_ship_full(ShipGame *game, unsigned index)
                         race->timing.ticks, later);
     }
     uint32_t tint, next;
-    memcpy(&tint, rgb, sizeof tint);
-    memcpy(&next, later, sizeof next);
+    tint = ship_asset_u32(rgb);
+    next = ship_asset_u32(later);
     next |= 1u << 24;
 
     MATRIX parent;
@@ -252,7 +252,7 @@ static void race_ship_distant(ShipGame *game, unsigned index)
     } else {
         uint8_t rgb[4] = {color[0], color[1], color[2], 0};
         ship_colour(ship, race->wrecks[index], race->models.phases[index], race->timing.ticks, rgb);
-        memcpy(&tint, rgb, 4);
+        tint = ship_asset_u32(rgb);
     }
     ship_model_queue_push(&game->game_renderer, &race->model_queue, node, 1, tint,
                           ship_scene_classic_full ? SHIP_MODEL_QUEUE_ONLY :

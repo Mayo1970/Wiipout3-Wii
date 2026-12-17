@@ -10,7 +10,7 @@ static void weather_sprite(ShipEffects *ctx, const LaneSlot *slot, unsigned colu
     SceneEffect draw = ship_scene_effect_rect(anchor, dot ? 0 : -(w >> 1), dot ? 0 : -(h >> 1), w, h);
     draw.flags = SCENE_DRAW_SEMI;
     ship_scene_effect_flat(&draw, rgb);
-    ship_scene_effect_gte(ctx->renderer->gte, &draw, ctx->scratch + 3 + i, "weather");
+    ship_scene_effect_gte(ctx->renderer->gte, &draw, ship_effect_scratch(ctx, 3 + i).w, "weather");
 }
 void ship_effect_weather(ShipEffects *ctx, const ShipWeatherEffects *weather)
 {

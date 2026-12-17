@@ -7,6 +7,7 @@
 #include <libgte.h>
 #include <libgpu.h>
 #include "ship_abort.h"
+#include "asset.h"
 #include <string.h>
 
 void ship_circuit_markers_build(const ShipSectionMarkers *state,ShipSectionMarker *out,
@@ -124,9 +125,10 @@ void ship_route_marker_model(const RouteMarker *marker, ObjectHeader *node, heap
         unsigned group = pair/3*3, v = pair, level = pair/3;
         uint8_t *quad = records+pair*60, *color = quad+36;
         quad[0] = 8; quad[1] = 5;
-        memcpy(quad+2,&material->texture_base,2); memcpy(quad+4,&t->header.component_2_or_clut,2);
+        ship_asset_put16(quad+2,material->texture_base);
+        ship_asset_put16(quad+4,(uint16_t)t->header.component_2_or_clut);
         const uint16_t page = GetTPage(t->header.component_0_or_depth,1,t->pixel_x,t->pixel_y);
-        memcpy(quad+6,&page,2);
+        ship_asset_put16(quad+6,page);
         quad[8] = t->u_top_left[0]; quad[9] = t->v_top_left[0];
         quad[10] = (uint16_t)(t->u_top_right[0]|t->u_top_right[1]<<8)>>1;
         quad[11] = t->v_top_right[0]; quad[12] = t->u_bottom_left[0]; quad[13] = t->v_bottom_left[0];
@@ -155,9 +157,8 @@ void ship_route_marker_animate(RouteMarker *marker, VariableRecordList *mesh,
                                const ShipRouteMarkerMaterial *material)
 {
     const QuadTextureResource *t = material->texture;
-    int16_t u0,v0,u1,v2;
-    memcpy(&u0,t->u_top_left,2); memcpy(&v0,t->v_top_left,2);
-    memcpy(&u1,t->u_top_right,2); memcpy(&v2,t->v_bottom_left,2);
+    const int16_t u0 = (int16_t)ship_asset_u16(t->u_top_left), v0 = (int16_t)ship_asset_u16(t->v_top_left);
+    const int16_t u1 = (int16_t)ship_asset_u16(t->u_top_right), v2 = (int16_t)ship_asset_u16(t->v_bottom_left);
     const int32_t half_width = (u1-u0)>>1, half_height = (v2-v0)>>1;
     const int32_t next_frame = (uint16_t)marker->state+1;
     marker->state = (int16_t)next_frame;

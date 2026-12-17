@@ -368,7 +368,8 @@ void ship_renderer_clip(ShipRenderer *ctx)
         gte_write_ctrl(ctx->gte, 7, (s32)output[i].z);
         gte_execute(ctx->gte, 0x4a180001u);
         u32 xy = gte_read_data(ctx->gte, 14);
-        memcpy(&output[i].sx, &xy, sizeof xy);
+        output[i].sx = (s16)xy;
+        output[i].sy = (s16)(xy >> 16);
     }
     gte_write_ctrl(ctx->gte, 5, tx);
     gte_write_ctrl(ctx->gte, 6, ty);
@@ -381,7 +382,7 @@ void ship_renderer_clip(ShipRenderer *ctx)
         switch (ctx->clip->attributes & 3) {
         case 0: {
             POLY_F4 *p = (POLY_F4 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = ctx->clip->colors[0];
+            memcpy(PSYZ_PRIM_AT(p, r0), &ctx->clip->colors[0], 4);
             p->x0 = va->sx;
             p->y0 = va->sy;
             p->x1 = vb->sx;
@@ -398,7 +399,7 @@ void ship_renderer_clip(ShipRenderer *ctx)
         }
         case 1: {
             POLY_FT4 *p = (POLY_FT4 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = ctx->clip->colors[0];
+            memcpy(PSYZ_PRIM_AT(p, r0), &ctx->clip->colors[0], 4);
             p->u0 = va->uv.bytes.u;
             p->v0 = va->uv.bytes.v;
             p->u1 = vb->uv.bytes.u;
@@ -425,10 +426,10 @@ void ship_renderer_clip(ShipRenderer *ctx)
         }
         case 2: {
             POLY_G4 *p = (POLY_G4 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = va->color;
-            *(CVECTOR *)&p->r1 = vb->color;
-            *(CVECTOR *)&p->r2 = va[-1].color;
-            *(CVECTOR *)&p->r3 = vb[1].color;
+            memcpy(PSYZ_PRIM_AT(p, r0), &va->color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r1), &vb->color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r2), &va[-1].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r3), &vb[1].color, 4);
             p->x0 = va->sx;
             p->y0 = va->sy;
             p->x1 = vb->sx;
@@ -445,10 +446,10 @@ void ship_renderer_clip(ShipRenderer *ctx)
         }
         case 3: {
             POLY_GT4 *p = (POLY_GT4 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = va->color;
-            *(CVECTOR *)&p->r1 = vb->color;
-            *(CVECTOR *)&p->r2 = va[-1].color;
-            *(CVECTOR *)&p->r3 = vb[1].color;
+            memcpy(PSYZ_PRIM_AT(p, r0), &va->color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r1), &vb->color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r2), &va[-1].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r3), &vb[1].color, 4);
             p->u0 = va->uv.bytes.u;
             p->v0 = va->uv.bytes.v;
             p->u1 = vb->uv.bytes.u;
@@ -482,7 +483,7 @@ void ship_renderer_clip(ShipRenderer *ctx)
         switch (ctx->clip->attributes & 3) {
         case 0: {
             POLY_F3 *p = (POLY_F3 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = ctx->clip->colors[0];
+            memcpy(PSYZ_PRIM_AT(p, r0), &ctx->clip->colors[0], 4);
             p->x0 = output[prev].sx;
             p->y0 = output[prev].sy;
             p->x1 = output[i].sx;
@@ -498,7 +499,7 @@ void ship_renderer_clip(ShipRenderer *ctx)
         case 1: {
             POLY_FT3 *p = (POLY_FT3 *)ctx->packets;
             ClipVertex *va = &output[prev];
-            *(CVECTOR *)&p->r0 = ctx->clip->colors[0];
+            memcpy(PSYZ_PRIM_AT(p, r0), &ctx->clip->colors[0], 4);
             p->u0 = output[prev].uv.bytes.u;
             p->v0 = output[prev].uv.bytes.v;
             p->u1 = output[i].uv.bytes.u;
@@ -521,9 +522,9 @@ void ship_renderer_clip(ShipRenderer *ctx)
         }
         case 2: {
             POLY_G3 *p = (POLY_G3 *)ctx->packets;
-            *(CVECTOR *)&p->r0 = output[prev].color;
-            *(CVECTOR *)&p->r1 = output[i].color;
-            *(CVECTOR *)&p->r2 = output[prev - 1].color;
+            memcpy(PSYZ_PRIM_AT(p, r0), &output[prev].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r1), &output[i].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r2), &output[prev - 1].color, 4);
             p->x0 = output[prev].sx;
             p->y0 = output[prev].sy;
             p->x1 = output[i].sx;
@@ -539,9 +540,9 @@ void ship_renderer_clip(ShipRenderer *ctx)
         case 3: {
             POLY_GT3 *p = (POLY_GT3 *)ctx->packets;
             ClipVertex *va = &output[prev];
-            *(CVECTOR *)&p->r0 = output[prev].color;
-            *(CVECTOR *)&p->r1 = output[i].color;
-            *(CVECTOR *)&p->r2 = output[prev - 1].color;
+            memcpy(PSYZ_PRIM_AT(p, r0), &output[prev].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r1), &output[i].color, 4);
+            memcpy(PSYZ_PRIM_AT(p, r2), &output[prev - 1].color, 4);
             p->u0 = output[prev].uv.bytes.u;
             p->v0 = output[prev].uv.bytes.v;
             p->u1 = output[i].uv.bytes.u;

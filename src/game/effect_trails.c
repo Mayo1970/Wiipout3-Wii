@@ -30,15 +30,15 @@ static void draw_trails(ShipEffects *ctx, const ShipDebrisEffects *state, uint32
                 ship_scene_effect_rgb(&draw, k, ctx->scratch[3 + k]);
             }
             ship_scene_effect_gte(ctx->renderer->gte, &draw,
-                pool || (ctx->scratch[12] & 0x80460000u) ? NULL : ctx->scratch + 7, "debris trail");
+                pool || (ctx->scratch[12] & 0x80460000u) ? NULL : ship_effect_scratch(ctx, 7).w, "debris trail");
         }
         if (pool) continue;
         if (ctx->scratch[12] & 0x80460000u)
             continue;
-        ship_asset_put32(&line->r0, ctx->scratch[3]);
-        ship_asset_put32(&line->r1, ctx->scratch[4]);
-        ship_asset_put32(&line->r2, ctx->scratch[5]);
-        ship_asset_put32(&line->r3, ctx->scratch[6]);
+        ship_asset_put32(PSYZ_PRIM_AT(line, r0), ctx->scratch[3]);
+        ship_asset_put32(PSYZ_PRIM_AT(line, r1), ctx->scratch[4]);
+        ship_asset_put32(PSYZ_PRIM_AT(line, r2), ctx->scratch[5]);
+        ship_asset_put32(PSYZ_PRIM_AT(line, r3), ctx->scratch[6]);
         line->x0 = ctx->scratch[7];
         line->y0 = ctx->scratch[7] >> 16;
         line->x1 = ctx->scratch[8];

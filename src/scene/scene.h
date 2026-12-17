@@ -63,7 +63,14 @@ typedef struct {
     uint32_t camera;
 } ROverlay;
 typedef struct { uint32_t seen, serial; int32_t delta_y[4]; } DecodedTrackMotion;
+/* Aliases OT_TYPE, so it shares the primitives' storage order. */
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order little-endian
+#endif
 typedef struct { uintptr_t next, words; } ClassicTag;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#pragma scalar_storage_order default
+#endif
 typedef struct { uint32_t first, last, model_at; uint16_t bucket, stage; } ClassicRun;
 typedef struct {
     uint8_t *packets;

@@ -588,8 +588,7 @@ game-checks: check-game-effect-lifecycle
 # RUN_CAPTURE: $(1) executable, $(2) capture, $(3) recorded name, $(4) mode.
 SKIPPED_CHECKS := $(BUILD)/skipped-checks
 TEST_ASSETS_LINK := $(BUILD)/config.o $(SDL_LIBS)
-CHECK_RUNNER ?=
-RUN_ASSET_CHECK = status=0; SHIP_TEST_CAPTURE=1 $(CHECK_RUNNER) $(1) || status=$$?; case $$status in \
+RUN_ASSET_CHECK = status=0; SHIP_TEST_CAPTURE=1 $(1) || status=$$?; case $$status in \
     0) rm -f $(SKIPPED_CHECKS)/$@; $(or $(2),:);; \
     77) mkdir -p $(SKIPPED_CHECKS); touch $(SKIPPED_CHECKS)/$@;; *) exit $$status;; esac
 RUN_CAPTURE = $(call RUN_ASSET_CHECK,$(1) $(2) $(4),tools/check_capture.sh $(2) $(3))

@@ -175,12 +175,13 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
                 for (unsigned i = 0; i < (gouraud ? corners : 1); ++i) {
                     uint32_t color = settings->override_color && !gouraud ? settings->color & 0xffffffu :
                         ship_asset_u32(record + color_offsets[kind] + 4 * i);
-                    memcpy(&clip->colors[i], &color, 4);
+                    clip->colors[i] = (CVECTOR){color, color >> 8, color >> 16, color >> 24};
                 }
                 if (textured) {
                     clip->clut = ship_asset_u16(record + (kind == 6 ? 10 : 4));
                     clip->tpage = ship_asset_u16(record + (kind == 6 ? 2 : 6));
-                    memcpy(clip->uv, record + (kind == 6 ? 4 : 8), 8);
+                    for (unsigned k = 0; k < 4; ++k)
+                        clip->uv[k].packed = ship_asset_u16(record + (kind == 6 ? 4 : 8) + 2 * k);
                 }
                 ship_renderer_clip(ctx);
             } else {
@@ -196,16 +197,16 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
                                 uint32_t color = settings->override_color && !gouraud ? settings->color :
                                     ship_asset_u32(record + color_offsets[kind] + 4 * i);
                                 if (!i) color = (color & 0xffffffu) | ((uint32_t)(codes[kind] | ((flags & 4) >> 1)) << 24);
-                                memcpy(payload + 4 * word++, &color, 4);
+                                ship_asset_put32(payload + 4 * word++, color);
                             }
-                            memcpy(payload + 4 * word++, &v[i]->sx, 4);
+                            /* Packets are PS1 memory: little-endian words. */
+                            ship_asset_put32(payload + 4 * word++,
+                                             (uint16_t)v[i]->sx | (uint32_t)(uint16_t)v[i]->sy << 16);
                             if (textured) {
-                                uint16_t uv = ship_asset_u16(record + (kind == 6 ? 4 : 8) + 2 * i);
-                                memcpy(payload + 4 * word, &uv, 2);
-                                if (i < 2) {
-                                    uint16_t texture = ship_asset_u16(record + (kind == 6 ? (i ? 2 : 10) : 4 + 2 * i));
-                                    memcpy(payload + 4 * word + 2, &texture, 2);
-                                }
+                                ship_asset_put16(payload + 4 * word, ship_asset_u16(record + (kind == 6 ? 4 : 8) + 2 * i));
+                                if (i < 2)
+                                    ship_asset_put16(payload + 4 * word + 2,
+                                                     ship_asset_u16(record + (kind == 6 ? (i ? 2 : 10) : 4 + 2 * i)));
                                 ++word;
                             }
                         }
@@ -221,7 +222,7 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
                 const uint8_t *at = before + offsetof(POLY_F3, r0);
                 for (unsigned i = 0; i < corners; i++) {
                     at += (!i || gouraud) ? 4 : 0;
-                    memcpy(&xy[i], near ? (const void *)&v[i]->sx : at, sizeof xy[i]);
+                    xy[i] = near ? (uint16_t)v[i]->sx | (uint32_t)(uint16_t)v[i]->sy << 16 : ship_asset_u32(at);
                     at += textured ? 8 : 4;
                 }
                 settings->observe(&face, xy);

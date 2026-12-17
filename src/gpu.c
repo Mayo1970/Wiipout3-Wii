@@ -1557,7 +1557,10 @@ void classic_raster_begin(uint16_t *pixels, ColourMode mode)
 
 void classic_raster_words(const uint32_t *words, unsigned count)
 {
-    for (unsigned i = 0; i < count; ++i) classic_word(words[i]);
+    /* Packet words are PS1 memory: little-endian on every host. */
+    const uint8_t *b = (const uint8_t *)words;
+    for (unsigned i = 0; i < count; ++i, b += 4)
+        classic_word(b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24);
 }
 
 void classic_raster_rgb(uint8_t *out, int pitch, int x, int y, int width, int height)

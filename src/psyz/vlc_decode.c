@@ -20,22 +20,34 @@ static uint32_t srlv(uint32_t w, uint32_t n) { return w >> (n & 31); }
 
 static uint32_t lw(const uint32_t *p) { return p[0]; }
 static void sw(uint32_t *p, uint32_t v) { p[0] = v; }
+/* The bitstream and the scratchpad table are PS1 memory (little-endian); output is host halfwords. */
+static uint32_t lw_le(const uint32_t *p)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
 static uint16_t lh(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static void sh(uint16_t *p, uint16_t v) { p[0] = v; }
+static void sh_le(uint16_t *p, uint16_t v)
+{
+    uint8_t *b = (uint8_t *)p;
+    b[0] = (uint8_t)v;
+    b[1] = (uint8_t)(v >> 8);
+}
 
 void ship_vlc_build_table(const ShipVlc *vlc)
 {
-    const uint8_t *a1 = (const uint8_t *)vlc->coefficients;
+    const uint16_t *a1 = vlc->coefficients;
     uint16_t *a0 = vlc->scratch;
     for (int32_t t0 = 0xd6; t0 >= 0; t0 -= 2) {
-        uint32_t t1 = a1[0];
-        uint32_t t2 = a1[1];
+        uint32_t t1 = a1[0] & 0xff;
+        uint32_t t2 = a1[0] >> 8;
         uint32_t t3 = (0 - t2) & 0x3ff;
         t2 = (t1 << 10) | t2;
-        sh(a0, (uint16_t)t2);
+        sh_le(a0, (uint16_t)t2);
         t3 |= t1 << 10;
-        sh(a0 + 1, (uint16_t)t3);
-        a1 += 2;
+        sh_le(a0 + 1, (uint16_t)t3);
+        a1 += 1;
         a0 += 2;
     }
 }
@@ -61,11 +73,11 @@ uint32_t ship_vlc_decode(const ShipVlc *vlc, const uint32_t *bs, uint32_t *out)
         a1 += t4;
         t4 = a1;
         a1 = (uintptr_t)out;
-        t0 = lw(bs);
-        t3 = lw(bs + 1);
-        v0 = lw(bs + 2);
-        v1 = lw(bs + 3);
-        a2 = lw(bs + 4);
+        t0 = lw_le(bs);
+        t3 = lw_le(bs + 1);
+        v0 = lw_le(bs + 2);
+        v1 = lw_le(bs + 3);
+        a2 = lw_le(bs + 4);
         t2 = t7 = t8 = t9 = 0;
         v0 = swap16(v0);
         v1 = swap16(v1);
@@ -151,7 +163,7 @@ L8015bf50:
     uint32_t refill = (a2 >> 16) | (a2 << 16);
     at = t2 ? srlv(refill, 0 - t2) : 0;
     v1 = sllv(refill, t2);
-    a2 = lw((const uint32_t *)(uintptr_t)a0);
+    a2 = lw_le((const uint32_t *)(uintptr_t)a0);
     v0 |= at;
     a0 += 4;
     goto L8015bf1c;

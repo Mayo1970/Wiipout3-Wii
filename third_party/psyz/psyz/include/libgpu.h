@@ -1,6 +1,7 @@
 #ifndef LIBGPU_H
 #define LIBGPU_H
 #include <psyz/types.h>
+#include <stddef.h>
 
 /**
  * @file libgpu.h
@@ -216,6 +217,12 @@ typedef uint32_t PsyzGpuWord;
 typedef u_long PsyzGpuWord;
 #endif
 
+/* Primitives hold PS1 memory: little-endian scalars on every host. Big-endian
+ * hosts store them byte-swapped, so GP0 words are read with psyz_prim_get32. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define PSYZ_PRIM_SWAPPED 1
+#pragma scalar_storage_order little-endian
+#endif
 #ifdef __psyz
 #define O_TAG                                                                  \
     u_long tag;                                                                \
@@ -574,6 +581,30 @@ typedef struct {
     O_TAG;
     PsyzGpuWord code[1];
 } DR_TPAGE; /* Drawing TPage */
+#ifdef PSYZ_PRIM_SWAPPED
+#pragma scalar_storage_order default
+/* Packet arenas are untyped bytes; void* to a primitive is intended. */
+#pragma GCC diagnostic ignored "-Wscalar-storage-order"
+#endif
+
+/* Byte address of a primitive field; the compiler refuses &p->field on big-endian hosts. */
+#define PSYZ_PRIM_AT(p, field) ((u_char*)(p) + offsetof(__typeof__(*(p)), field))
+static inline u32 psyz_prim_get32(const void* at) {
+    const u_char* b = (const u_char*)at;
+    return b[0] | (u32)b[1] << 8 | (u32)b[2] << 16 | (u32)b[3] << 24;
+}
+static inline void psyz_prim_put32(void* at, u32 value) {
+    u_char* b = (u_char*)at;
+    b[0] = (u_char)value; b[1] = (u_char)(value >> 8);
+    b[2] = (u_char)(value >> 16); b[3] = (u_char)(value >> 24);
+}
+/* GP0 position and size words of a RECT, without reading its shorts as one word. */
+#define PSYZ_RECT_XY(r) ((u32)(u16)(r).x | (u32)(u16)(r).y << 16)
+#define PSYZ_RECT_WH(r) ((u32)(u16)(r).w | (u32)(u16)(r).h << 16)
+static inline void psyz_prim_put16(void* at, u_short value) {
+    u_char* b = (u_char*)at;
+    b[0] = (u_char)value; b[1] = (u_char)(value >> 8);
+}
 
 /*
  *	Font Stream Parameters

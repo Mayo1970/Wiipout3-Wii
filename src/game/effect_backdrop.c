@@ -46,7 +46,7 @@ void ship_effect_backdrop(ShipEffects *ctx, const ShipBackdropEffects *state)
                     ship_scene_effect_flat(&draw, style->r0 | (uint32_t)style->g0 << 8 | (uint32_t)style->b0 << 16);
                     /* Retail culls all three by the third point. R culls each
                      * against its own interpolated camera instead. */
-                    ship_scene_effect_gte(g, &draw, classic ? ctx->scratch + 3 + k : NULL, "backdrop spray");
+                    ship_scene_effect_gte(g, &draw, classic ? ship_effect_scratch(ctx, 3 + k).w : NULL, "backdrop spray");
                 }
             }
             if (classic) tile += 3;

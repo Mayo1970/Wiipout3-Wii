@@ -50,11 +50,11 @@ void ship_effect_backdrop_quads(ShipEffects *ctx, const ShipBackdropEffects *sta
                                       state->lifetimes->objects[i][j];
                 for (unsigned k = 0; k < 4; k++)
                     for (unsigned a = 0; a < 3; a++) draw.xyz[k][a] = (uint32_t)points[k][a] + ctx->scratch[a];
-                ship_scene_effect_rgb(&draw, 0, ship_asset_u32(&poly->r0));
+                ship_scene_effect_rgb(&draw, 0, ship_asset_u32(PSYZ_PRIM_AT(poly, r0)));
                 ship_scene_effect_rgb(&draw, 1, color);
-                ship_scene_effect_rgb(&draw, 2, ship_asset_u32(&poly->r2));
-                ship_scene_effect_rgb(&draw, 3, ship_asset_u32(&poly->r3));
-                ship_scene_effect_gte(g, &draw, classic ? ctx->scratch + 7 : NULL, "backdrop ribbon");
+                ship_scene_effect_rgb(&draw, 2, ship_asset_u32(PSYZ_PRIM_AT(poly, r2)));
+                ship_scene_effect_rgb(&draw, 3, ship_asset_u32(PSYZ_PRIM_AT(poly, r3)));
+                ship_scene_effect_gte(g, &draw, classic ? ship_effect_scratch(ctx, 7).w : NULL, "backdrop ribbon");
             }
             if (classic) ship_renderer_link(ctx->renderer->ot + (ctx->scratch[11] >> 6), poly++);
         }

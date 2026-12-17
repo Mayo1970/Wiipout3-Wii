@@ -13,17 +13,17 @@ void classic_sky_submit(ClassicSky *out, const DecodedScene *scene, unsigned v, 
             for (unsigned col=0; col<7; ++col) {
                 POLY_G4 *g=&out->grid[row][col];
                 setPolyG4(g);
-                memcpy(&g->r0,bank->colors[a]+col,4); memcpy(&g->r1,bank->colors[a]+col+1,4);
-                memcpy(&g->r2,bank->colors[b]+col,4); memcpy(&g->r3,bank->colors[b]+col+1,4);
+                psyz_prim_put32(PSYZ_PRIM_AT(g,r0),*(bank->colors[a]+col)); psyz_prim_put32(PSYZ_PRIM_AT(g,r1),*(bank->colors[a]+col+1));
+                psyz_prim_put32(PSYZ_PRIM_AT(g,r2),*(bank->colors[b]+col)); psyz_prim_put32(PSYZ_PRIM_AT(g,r3),*(bank->colors[b]+col+1));
                 void *next=col<6 ? (void *)(g+1) : row+1<SCENE_SKY_ROWS ? (void *)out->grid[row+1] : (void *)out->rim;
                 setaddr(g,next);
             }
             POLY_FT4 *p=out->rim+row;
             const SceneTextureTile *t=&bank->rim[a].tile;
-            setPolyFT4(p); memcpy(&p->r0,&bank->rim[a].shade,4);
+            setPolyFT4(p); psyz_prim_put32(PSYZ_PRIM_AT(p,r0),bank->rim[a].shade);
             p->tpage=t->tpage; p->clut=t->clut;
-            memcpy(&p->u0,t->uv,2); memcpy(&p->u1,t->uv+1,2);
-            memcpy(&p->u2,t->uv+2,2); memcpy(&p->u3,t->uv+3,2);
+            psyz_prim_put16(PSYZ_PRIM_AT(p,u0),*(t->uv)); psyz_prim_put16(PSYZ_PRIM_AT(p,u1),*(t->uv+1));
+            psyz_prim_put16(PSYZ_PRIM_AT(p,u2),*(t->uv+2)); psyz_prim_put16(PSYZ_PRIM_AT(p,u3),*(t->uv+3));
             if (row+1<SCENE_SKY_ROWS) setaddr(p,p+1);
         }
         out->cell=sky->cell; out->generation=scene->generation; out->epoch=scene->resource_epoch;
@@ -61,12 +61,12 @@ void classic_sky_submit(ClassicSky *out, const DecodedScene *scene, unsigned v, 
         const uint32_t *a=xy[row], *b=xy[row+1];
         for (unsigned col=0;col<7;++col) {
             POLY_G4 *g=&out->grid[row][col];
-            memcpy(&g->x0,a+col,4); memcpy(&g->x1,a+col+1,4);
-            memcpy(&g->x2,b+col,4); memcpy(&g->x3,b+col+1,4);
+            psyz_prim_put32(PSYZ_PRIM_AT(g,x0),*(a+col)); psyz_prim_put32(PSYZ_PRIM_AT(g,x1),*(a+col+1));
+            psyz_prim_put32(PSYZ_PRIM_AT(g,x2),*(b+col)); psyz_prim_put32(PSYZ_PRIM_AT(g,x3),*(b+col+1));
         }
         POLY_FT4 *p=out->rim+row;
-        memcpy(&p->x0,a+8,4); memcpy(&p->x1,a+9,4);
-        memcpy(&p->x2,b+8,4); memcpy(&p->x3,b+9,4);
+        psyz_prim_put32(PSYZ_PRIM_AT(p,x0),*(a+8)); psyz_prim_put32(PSYZ_PRIM_AT(p,x1),*(a+9));
+        psyz_prim_put32(PSYZ_PRIM_AT(p,x2),*(b+8)); psyz_prim_put32(PSYZ_PRIM_AT(p,x3),*(b+9));
     }
     out->rim[SCENE_SKY_ROWS-1].tag=bucket->tag;
     setaddr(bucket,out->grid[0]);

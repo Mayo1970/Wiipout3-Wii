@@ -1328,30 +1328,30 @@ void Psyz_GteStRgb3(CVECTOR* v0, CVECTOR* v1, CVECTOR* v2) {
 
 void Psyz_GteStRgb3G3(void* polyG3) {
     POLY_G3* poly = (POLY_G3*)polyG3;
-    ship_asset_put32(&poly->r0, RGB0);
-    ship_asset_put32(&poly->r1, RGB1);
-    ship_asset_put32(&poly->r2, RGB2);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r0), RGB0);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r1), RGB1);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r2), RGB2);
 }
 
 void Psyz_GteStRgb3Gt3(void* polyGt3) {
     POLY_GT3* poly = (POLY_GT3*)polyGt3;
-    ship_asset_put32(&poly->r0, RGB0);
-    ship_asset_put32(&poly->r1, RGB1);
-    ship_asset_put32(&poly->r2, RGB2);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r0), RGB0);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r1), RGB1);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r2), RGB2);
 }
 
 void Psyz_GteStRgb3G4(void* polyG4) {
     POLY_G4* poly = (POLY_G4*)polyG4;
-    ship_asset_put32(&poly->r0, RGB0);
-    ship_asset_put32(&poly->r1, RGB1);
-    ship_asset_put32(&poly->r2, RGB2);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r0), RGB0);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r1), RGB1);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r2), RGB2);
 }
 
 void Psyz_GteStRgb3Gt4(void* polyGt4) {
     POLY_GT4* poly = (POLY_GT4*)polyGt4;
-    ship_asset_put32(&poly->r0, RGB0);
-    ship_asset_put32(&poly->r1, RGB1);
-    ship_asset_put32(&poly->r2, RGB2);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r0), RGB0);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r1), RGB1);
+    ship_asset_put32(PSYZ_PRIM_AT(poly, r2), RGB2);
 }
 
 void Psyz_GteLdDp(long p) { IR0 = (short)p; }

@@ -518,12 +518,15 @@ static void classic_patches(const DecodedScene *scene, unsigned v, Gte *g, const
     const ClassicViewData *view=&scene->views[v].classic;
     for (size_t i=view->patches_first;i<view->patches_end;++i) {
         const ClassicPatch *p=scene->classic.patches+i;
-        uint32_t *words=(void *)(scene->classic.retained.packets+p->offset);
-        memcpy(words,p->original,p->words*sizeof *words);
+        uint8_t *packet=scene->classic.retained.packets+p->offset;
+        /* Packets are PS1 memory; patch host words, then store them back. */
+        uint32_t words[9], original[9];
+        for (unsigned k=0;k<p->words;++k) words[k]=original[k]=psyz_prim_get32(&p->original[k]);
         if (p->kind==SCENE_PATCH_ANCHOR || p->kind==SCENE_PATCH_INDICATOR)
             classic_anchor(scene,v,g,camera,p,words);
         else
-            classic_instruments_patch(scene,v,p->kind,p->index,words,p->original);
+            classic_instruments_patch(scene,v,p->kind,p->index,words,original);
+        for (unsigned k=0;k<p->words;++k) psyz_prim_put32(packet+k*4,words[k]);
     }
 }
 

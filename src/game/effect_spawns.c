@@ -150,8 +150,10 @@ void ship_effect_spawns(ShipEffects *ctx, ShipSpawnEffects *state, const ShipSpa
             sx -= w >> 1;
             POLY_FT4 *out = packet(state, 1, slot, frame->buffer);
             static const int32_t turns[4] = {0, 0x400, 0xc00, 0x800};
-            int16_t *corners[4][2] = {{&out->x0, &out->y0}, {&out->x1, &out->y1}, {&out->x2, &out->y2},
-                                      {&out->x3, &out->y3}};
+            u_char *corners[4][2] = {{PSYZ_PRIM_AT(out, x0), PSYZ_PRIM_AT(out, y0)},
+                                     {PSYZ_PRIM_AT(out, x1), PSYZ_PRIM_AT(out, y1)},
+                                     {PSYZ_PRIM_AT(out, x2), PSYZ_PRIM_AT(out, y2)},
+                                     {PSYZ_PRIM_AT(out, x3), PSYZ_PRIM_AT(out, y3)}};
             if (observe) {
                 draw = (SceneEffect){ .kind = SCENE_EFFECT_PIXELS, .corners = 4,
                     .sprite.anchor = {x, y, z} };
@@ -163,8 +165,8 @@ void ship_effect_spawns(ShipEffects *ctx, ShipSpawnEffects *state, const ShipSpa
                 const int32_t s = rsin(angle);
                 const int32_t dx = (mul(w, c) >> 12) - (mul(h, s) >> 12);
                 const int32_t dy = (mul(w, s) >> 12) + (mul(h, c) >> 12);
-                *corners[corner][0] = (int16_t)(sx + dx);
-                *corners[corner][1] = (int16_t)(sy + dy);
+                psyz_prim_put16(corners[corner][0], (uint16_t)(sx + dx));
+                psyz_prim_put16(corners[corner][1], (uint16_t)(sy + dy));
                 if (observe) {
                     draw.sprite.offset[corner][0] = dx - (w >> 1);
                     draw.sprite.offset[corner][1] = dy - (scale >> 13);
