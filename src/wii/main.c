@@ -162,7 +162,7 @@ static void host_frame_wait(void *ctx)
 }
 
 #ifdef WIIPOUT3_SHOTS
-enum { SHOT_MENU_FIELDS = 180, SHOT_RACE_FIELDS = 600 };
+enum { SHOT_MENU_FIELDS = 40, SHOT_RACE_FIELDS = 600 };
 static uint32_t shot_fields, menu_start, race_start;
 static bool menu_shot_done, race_shot_done;
 

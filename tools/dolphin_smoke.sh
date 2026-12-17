@@ -77,7 +77,11 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	SHOTS=$4
 	LOG=/src/$OUT/dolphin.log
 	STATUS=/src/$OUT/run.status
-	DUMPS=/src/$OUT/user/Dump/Frames
+	# Frame dumps on the Windows bind mount are too slow, so the user folder lives in /tmp.
+	U=/tmp/user
+	mkdir -p "$U"
+	cp -r "/src/$OUT/user/Config" "$U/"
+	DUMPS=$U/Dump/Frames
 	if [ "$SHOTS" = 1 ]; then
 		export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
 		GFX_ARGS="-C Dolphin.Core.GFXBackend=Vulkan -C Dolphin.Core.CPUThread=False -C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True -C Graphics.Settings.DumpFramesAsImages=True -C Graphics.Hacks.SkipDuplicateXFBs=False"
@@ -105,7 +109,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	}
 	# Dolphin reads the bind-mounted image very slowly on a Windows host.
 	cp "/src/$OUT/sd.raw" /tmp/sd.raw
-	dolphin-emu-nogui -p headless -u "/src/$OUT/user" $GFX_ARGS \
+	dolphin-emu-nogui -p headless -u "$U" $GFX_ARGS \
 		-C "Dolphin.DSP.Backend=No Audio Output" \
 		-C "Dolphin.Core.WiiSDCard=True" -C "Dolphin.General.WiiSDCardPath=/tmp/sd.raw" \
 		-e "/src/$OUT/boot.dol" > "$LOG" 2>&1 &
