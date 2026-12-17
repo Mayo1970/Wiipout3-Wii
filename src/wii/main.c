@@ -11,6 +11,7 @@
 #include <string.h>
 #include <wiiuse/wpad.h>
 #include "host.h"
+#include "mem_report.h"
 
 enum { G_STACK_BYTES = 256 << 10, G_PRIORITY = 64, LINE_BYTES = 512 };
 
@@ -147,6 +148,7 @@ static bool spawn(void *ctx, void *(*entry)(void *), void *arg)
     (void)ctx;
     game_state.stack = memalign(32, G_STACK_BYTES);
     if (!game_state.stack) return false;
+    mem_paint_stack(game_state.stack, G_STACK_BYTES);
     if (LWP_CreateThread(&game_state.thread, entry, arg, game_state.stack, G_STACK_BYTES, G_PRIORITY)) {
         free(game_state.stack);
         game_state.stack = NULL;
@@ -181,6 +183,13 @@ static void host_report(void *ctx, const char *text)
     SYS_Report("%s", text);
 }
 
+static void host_memory(void *ctx, const char *phase)
+{
+    (void)ctx;
+    if (phase) mem_report(phase);
+    else mem_sample();
+}
+
 /* The recording is optional; a bad file is reported and the Wii waits. */
 static Demo *load_autoplay(const char *root)
 {
@@ -200,6 +209,8 @@ extern uint8_t __wii_mem2_start[], __wii_mem2_end[];
 int main(void)
 {
     memset(__wii_mem2_start, 0, (size_t)(__wii_mem2_end - __wii_mem2_start));
+    // The loader's lowmem MEM2 bounds override the linker's __Arena2Lo, so move the arena past the statics.
+    if ((uint8_t *)SYS_GetArena2Lo() < __wii_mem2_end) SYS_SetArena2Lo(__wii_mem2_end);
     video_console();
     WPAD_Init();
     PAD_Init();
@@ -220,7 +231,8 @@ int main(void)
     printf("Data: %s\n", root);
 
     Demo *demo = load_autoplay(root);
-    const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report};
+    const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
+                                   host_memory};
     bool matched = true;
     const char *error = host_run(&platform, root, demo, &matched);
     if (demo) printf("Wiipout3: replay %s\n", matched ? "matched" : "did not match");
