@@ -89,6 +89,16 @@ CLASSIC_DRAW_OBJS := $(addprefix $(BUILD)/classic/classic_,models.o circuit.o sk
 WINDOW_OBJS += $(BUILD)/classic/classic_present.o $(CLASSIC_DRAW_OBJS)
 include src/disc_import.mk
 
+# Extracts a disc into build/datatool/assets (or OUT) in Docker.
+.PHONY: data-tool
+data-tool:
+ifeq ($(IMAGE),)
+	@echo 'usage: make data-tool IMAGE=/path/disc.cue-or-chd [OUT=dir]' >&2
+	@exit 2
+else
+	sh tools/data_tool.sh "$(IMAGE)" "$(OUT)"
+endif
+
 # Desktop relaunches can carry authorization to focus a Wayland window.
 ifneq ($(filter %-linux-gnu %-linux-musl,$(shell $(CC) -dumpmachine 2>/dev/null)),)
 WAYLAND_PROTOCOLS := $(shell pkg-config --variable=pkgdatadir wayland-protocols)

@@ -31,10 +31,15 @@ The output is in `dist/apps/wiipout3/`.
 
 The game data is not included. It is copyrighted. You must supply it.
 
-The Wii does not read the disc image. A PC tool extracts the data once:
+The Wii does not read the disc image. A PC tool extracts the data once. It runs in Docker:
 
-1. Run the PC data tool on your CUE or CHD file.
-2. Copy the result to `apps/wiipout3/assets/`.
+```
+make data-tool IMAGE=/path/to/disc.cue
+```
+
+1. Run the command with the path to your CUE or CHD file. Docker must be running.
+2. The output goes to `build/datatool/assets/`. To use another folder, add `OUT=dir`.
+3. Copy `build/datatool/assets/` to `apps/wiipout3/assets/` on the SD card or USB drive.
 
 The final tree looks like this:
 
