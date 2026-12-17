@@ -19,7 +19,7 @@
 /* Emscripten's stdout/stderr are immutable, and Windows' cannot be
  * replaced; the Switch has no writev. There the host or console owns
  * routing, without marks or tones. */
-#if !defined(__EMSCRIPTEN__) && !defined(_WIN32) && !defined(__SWITCH__) && !defined(__ANDROID__)
+#if !defined(__EMSCRIPTEN__) && !defined(_WIN32) && !defined(__SWITCH__) && !defined(__ANDROID__) && !defined(__wii__)
 #define LOG_WRAP 1
 #include <sys/uio.h>
 #include <unistd.h>

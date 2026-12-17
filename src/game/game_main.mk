@@ -6,6 +6,10 @@ GAME_MAIN_UNITS += music_source
 MUSIC_SOURCE_SRCS := src/game/music_source.c
 endif
 GAME_MAIN_HEADERS := src/game/game_main.h src/game/game_state.h src/game/game_race.h src/game/game_race_menu.h src/game/nfe_runtime.h src/game/nfe_cards.h src/game/executable_data.h src/game/cpu_profile.h src/game/race_entry.h src/psyz/card.h $(GAME_LOADING_HEADERS)
+ifneq ($(findstring powerpc-eabi,$(CC)),)
+# The Wii has no music decoder or source until WP3-20; music_stub.c stands in.
+GAME_MAIN_UNITS := $(filter-out music_playlist music_decode music_source,$(GAME_MAIN_UNITS))
+endif
 GAME_MAIN_OBJS := $(addprefix $(BUILD)/game/game-main/,$(addsuffix .o,$(GAME_MAIN_UNITS)))
 GAME_MUSIC_OBJS := $(addprefix $(BUILD)/game/game-main/,music_playlist.o music_decode.o music_source.o)
 $(GAME_MUSIC_OBJS): GAME_UNIT_CFLAGS += $(SDL_CFLAGS)
@@ -14,6 +18,12 @@ $(GAME_MAIN_OBJS): $(BUILD)/game/game-main/%.o: src/game/%.c $(GAME_MAIN_HEADERS
 	mkdir -p $(dir $@)
 	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(GAME_UNIT_CFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 $(BUILD)/game/game-main/music_decode.o: $(MUSIC_CONFIG)
+ifneq ($(findstring powerpc-eabi,$(CC)),)
+GAME_MAIN_OBJS += $(BUILD)/game/game-main/music_stub.o
+$(BUILD)/game/game-main/music_stub.o: src/wii/music_stub.c $(GAME_MAIN_HEADERS) src/game/game_main.mk Makefile
+	mkdir -p $(dir $@)
+	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(SDL_CFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
+endif
 $(BUILD)/game/game-main.a: $(GAME_MAIN_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
@@ -23,6 +33,10 @@ all: $(BUILD)/game/game-main.a
 GAME_MAIN_LIBS := $(BUILD)/game/game-main.a $(LOADING_TEST_LIBS) $(MODEL_INSTANCE_LIBS) $(BUILD)/game/billboards.a $(BUILD)/game/event-scene-step.a $(EVENT_LIFECYCLE_LIBS) $(BUILD)/game/effect-construction.a $(BUILD)/game/game-movie-core.a $(BUILD)/game/vlc.a
 GAME_MAIN_HOST := src/spu.c src/log.c $(MUSIC_FLAC_SRC)
 GAME_MAIN_RASTER := src/game/raster_worker.c
+ifneq ($(findstring powerpc-eabi,$(CC)),)
+# One Wii core: the raster workers are a no-op stub (WP3-12).
+GAME_MAIN_RASTER := src/wii/raster_worker_stub.c
+endif
 
 MUSIC_TEST_SRCS := tests/music.c src/game/music_playlist.c src/game/music_decode.c src/game/cdda.c src/log.c $(MUSIC_FLAC_SRC) $(MUSIC_SOURCE_SRCS)
 MUSIC_TEST_HEADERS := src/game/music_playlist.h src/game/music_decode.h src/game/music_source.h src/game/cdda.h include/wipe/log.h
