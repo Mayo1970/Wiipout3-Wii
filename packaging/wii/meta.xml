@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <app version="1">
-  <name>Wiipout3</name>
+  <name>Wiip3out</name>
   <coder>Mayo</coder>
   <version>0.1</version>
   <release_date>20261216000000</release_date>
-  <short_description>WipEout 3 port for the Wii</short_description>
-  <long_description>Wiipout3 is a port of WipEout 3 to the Wii.</long_description>
+  <short_description>WipEout 3 Special port for the Wii</short_description>
+  <long_description>WipEout 3 Special port for the Wii</long_description>
 </app>
