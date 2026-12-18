@@ -12,6 +12,7 @@
 #include <wiiuse/wpad.h>
 #include "host.h"
 #include "mem_report.h"
+#include "shots.h"
 #include "video.h"
 
 enum { G_STACK_BYTES = 256 << 10, G_PRIORITY = 64, LINE_BYTES = 512 };
@@ -162,42 +163,34 @@ static void host_frame_wait(void *ctx)
 }
 
 #ifdef WIIPOUT3_SHOTS
-enum { SHOT_MENU_FIELDS = 40, SHOT_RACE_FIELDS = 600, SHOT_HOLD_FIELDS = 600 };
-static uint32_t shot_fields, menu_start, race_start;
-static bool menu_shot_done, race_shot_done;
+enum { SHOT_HOLD_FIELDS = 600 };
+static ShotList shots;
 
-/* The smoke copies a frame dump seconds after the marker, so the shown picture is held until then. */
-static void shot(const char *name)
+/* NAME@FRAME items that the Dolphin smoke writes to the SD card. */
+static void load_shots(const char *root)
 {
-    SYS_Report("WIIPOUT3_SHOT %s\n", name);
-    for (int i = 0; i < SHOT_HOLD_FIELDS; i++) VIDEO_WaitVSync();
-}
-
-/* Counts fields from each phase's first field, for the Dolphin smoke shots. */
-static void announce_shots(const LinkFrame *frame)
-{
-    shot_fields++;
-    if (!menu_start && frame->phase == PHASE_MENU) menu_start = shot_fields;
-    if (!race_start && frame->phase == PHASE_RACE) race_start = shot_fields;
-    if (menu_start && !menu_shot_done && shot_fields - menu_start == SHOT_MENU_FIELDS) {
-        menu_shot_done = true;
-        shot("menu");
-    }
-    if (race_start && !race_shot_done && shot_fields - race_start == SHOT_RACE_FIELDS) {
-        race_shot_done = true;
-        shot("race");
-        SYS_Report("WIIPOUT3_SHOT done\n");
-    }
+    char path[128], text[1024];
+    snprintf(path, sizeof path, "%.*s:/apps/wiipout3/shots.txt", (int)strcspn(root, ":"), root);
+    FILE *f = fopen(path, "rb");
+    const size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
+    if (f) fclose(f);
+    text[n] = '\0';
+    if (!shots_parse(&shots, text)) SYS_Report("WIIPOUT3_SHOT list missing or bad\n");
 }
 #endif
 
 static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
-#ifdef WIIPOUT3_SHOTS
-    announce_shots(frame);
-#endif
     video_present(frame, rgb);
+#ifdef WIIPOUT3_SHOTS
+    const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
+    if (!shot) return;
+    SYS_Report("WIIPOUT3_SHOT %s frame %u %ux%u\n", shot->name, frame->frame, frame->width, frame->height);
+    // The smoke copies a frame dump seconds after the report, so the shot stays on screen until then.
+    for (int i = 0; i < SHOT_HOLD_FIELDS; i++) VIDEO_WaitVSync();
+    if (shots_finished(&shots)) SYS_Report("WIIPOUT3_SHOT done\n");
+#endif
 }
 
 static void host_report(void *ctx, const char *text)
@@ -254,6 +247,9 @@ int main(void)
     printf("Data: %s\n", root);
 
     Demo *demo = load_autoplay(root);
+#ifdef WIIPOUT3_SHOTS
+    load_shots(root);
+#endif
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
                                    host_memory, host_present};
     if (!video_start_gx()) {

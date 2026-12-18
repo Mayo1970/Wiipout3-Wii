@@ -201,6 +201,10 @@ void video_present(const LinkFrame *frame, const uint8_t *rgb)
         have_picture = true;
     }
 #ifdef WIIPOUT3_GX
+    // G drew on its own thread. Its watermark suspend must end (FIFO empty) before this thread takes GX,
+    // or the resume goes to this thread and G, if suspended while it waits for the next ask, never runs.
+    GX_DrawDone();
+    GX_SetCurrentGXThread();
     gpu_gx_yield();
     window_state();
     clear_efb();

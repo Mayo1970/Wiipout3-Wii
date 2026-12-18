@@ -216,6 +216,8 @@ static void claim(void)
 {
     if (owned) return;
     owned = true;
+    // The FIFO's high watermark suspends the GX thread; it must be the one writing, or the FIFO overflows.
+    GX_SetCurrentGXThread();
     pipe_key = -1;
     scissor = (Rect){-1, -1, 0, 0};
     bound_data = NULL;

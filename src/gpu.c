@@ -1641,7 +1641,13 @@ static void compose_rows(const void *data, int y, int end)
         uint8_t *out = display->rgb + (size_t)y * display->stride;
         if (rgb24) {
             /* Packed triples, wrapping at the end of the VRAM row. */
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            /* The triples are PS1 little-endian bytes across host-order halfwords. */
+            for (size_t i = 0, at = (size_t)left * 2; i < (size_t)vram_w * 3; i++, at = (at + 1) % (VRAM_W * 2))
+                out[i] = (uint8_t)(vram[line + (int)(at >> 1)] >> (at & 1) * 8);
+#else
             copy_ring(out, (const uint8_t *)&vram[line], VRAM_W * 2, (size_t)left * 2, (size_t)vram_w * 3);
+#endif
         } else if (true_colour) {
             copy_ring(out, &vram_hi[(size_t)line * 3], VRAM_W * 3, (size_t)left * 3, (size_t)vram_w * 3);
         } else {
