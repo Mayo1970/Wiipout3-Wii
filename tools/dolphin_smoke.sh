@@ -1,8 +1,6 @@
 #!/bin/sh
 # Builds the Wii DOL and boots it headless in Dolphin from a FAT32 SD image, then checks the log.
-# Env: SMOKE_MARKER, TIMEOUT, DOLPHIN_IMAGE, SMOKE_ASSETS (data folder), SMOKE_DEMO (.dmo), SMOKE_SHOTS=1 (frame-dump shots).
-# SMOKE_VIDEO=ntsc|ntsc-p|pal|eurgb60 and SMOKE_ASPECT=4:3|16:9 set the console's video settings.
-# SMOKE_GX=0 builds the software rasteriser instead of the GX path.
+# Options are environment variables; docs/wii/SMOKE.md lists them.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
@@ -15,6 +13,22 @@ case $SHOTS in
 	''|0) SHOTS=0 ;;
 	1) ;;
 	*) printf 'SMOKE FAIL: SMOKE_SHOTS must be 1 or unset\n'; exit 2 ;;
+esac
+SHOT_LIST="$(printenv SMOKE_SHOT_LIST)"
+[ -n "$SHOT_LIST" ] || SHOT_LIST="menu@429 race@1085"
+SHOT_LIST="$(printf '%s' "$SHOT_LIST" | tr ',' ' ')"
+SHOT_NAMES=
+for ITEM in $SHOT_LIST; do
+	case $ITEM in
+		*[!a-z0-9@-]*|@*|*@|*@*@*|*@*[!0-9]*) printf 'SMOKE FAIL: bad SMOKE_SHOT_LIST item %s\n' "$ITEM"; exit 2 ;;
+		*@*) SHOT_NAMES="$SHOT_NAMES ${ITEM%@*}" ;;
+		*) printf 'SMOKE FAIL: bad SMOKE_SHOT_LIST item %s\n' "$ITEM"; exit 2 ;;
+	esac
+done
+case $(printenv SMOKE_SHOT_RAW) in
+	''|0) SHOT_RAW=0 ;;
+	1) SHOT_RAW=1 ;;
+	*) printf 'SMOKE FAIL: SMOKE_SHOT_RAW must be 1 or unset\n'; exit 2 ;;
 esac
 # Region and SYSCONF video settings; unset keeps Dolphin's defaults (EuRGB60 480i, 16:9).
 VIDEO_ARGS=
@@ -61,6 +75,7 @@ if [ "$SHOTS" = 1 ]; then
 	MAKE_VARS=WII_SHOTS=1
 	mkdir -p "$ROOT/$OUT/shots" || fail "cannot create shots directory"
 	rm -f "$ROOT/$OUT/shots"/*.png
+	printf '%s\n' $SHOT_LIST > "$ROOT/$OUT/shots.txt" || fail "cannot write shots.txt"
 fi
 case $(printenv SMOKE_GX) in
 	''|1) ;;
@@ -92,7 +107,10 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(winpath "$ROOT"):/src" -w /src "$IMAGE"
 	if [ -n "$4" ]; then
 		mcopy -i "$SD" "/src/$4" ::/apps/wiipout3/autoplay.dmo
 	fi
-' sh "$OUT" "$SD_SIZE" "$ASSETS" "$DEMO" || fail "FAT32 SD image creation failed"
+	if [ "$5" = 1 ]; then
+		mcopy -i "$SD" "/src/$OUT/shots.txt" ::/apps/wiipout3/shots.txt
+	fi
+' sh "$OUT" "$SD_SIZE" "$ASSETS" "$DEMO" "$SHOTS" || fail "FAT32 SD image creation failed"
 
 echo "== Headless Dolphin smoke"
 MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w /src "$IMAGE" sh -c '
@@ -101,6 +119,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	MARKER=$3
 	SHOTS=$4
 	VIDEO_ARGS=$5
+	SHOT_RAW=$6
 	LOG=/src/$OUT/dolphin.log
 	STATUS=/src/$OUT/run.status
 	# Frame dumps on the Windows bind mount are too slow, so the user folder lives in /tmp.
@@ -109,8 +128,10 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	cp -r "/src/$OUT/user/Config" "$U/"
 	DUMPS=$U/Dump/Frames
 	if [ "$SHOTS" = 1 ]; then
-		export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
+		export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 		GFX_ARGS="-C Dolphin.Core.GFXBackend=Vulkan -C Dolphin.Core.CPUThread=False -C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True -C Graphics.Settings.DumpFramesAsImages=True -C Graphics.Hacks.SkipDuplicateXFBs=False"
+		# Type 2 dumps the XFB at its own size, with no aspect scaling.
+		[ "$SHOT_RAW" = 1 ] && GFX_ARGS="$GFX_ARGS -C Graphics.Settings.FrameDumpsResolutionType=2"
 	else
 		GFX_ARGS="-C Dolphin.Core.GFXBackend=Null"
 	fi
@@ -125,8 +146,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 		return 1
 	}
 	capture_shots() {
-		for NAME in $(grep -ao "WIIPOUT3_SHOT [a-z]*" "$LOG" | cut -d" " -f2); do
-			[ "$NAME" = done ] && continue
+		for NAME in $(grep -ao "WIIPOUT3_SHOT [a-z0-9-]* frame" "$LOG" | cut -d" " -f2); do
 			[ -s "/src/$OUT/shots/$NAME.png" ] && continue
 			sleep 2
 			copy_dump "/src/$OUT/shots/$NAME.png" || continue
@@ -171,7 +191,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	fi
 	kill -9 "$PID" 2>/dev/null || true
 	wait "$PID" 2>/dev/null || true
-' sh "$OUT" "$TIMEOUT" "$MARKER" "$SHOTS" "$VIDEO_ARGS" || fail "Dolphin invocation failed"
+' sh "$OUT" "$TIMEOUT" "$MARKER" "$SHOTS" "$VIDEO_ARGS" "$SHOT_RAW" || fail "Dolphin invocation failed"
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
@@ -186,6 +206,7 @@ esac
 PATTERN='Invalid (read|write)|Unknown instruction|PANIC|Exception|assertion|Failed to'
 ERROR_LINE="$(grep -E "$PATTERN" "$LOG" | tr -d '\r' | head -n 1 || true)"
 [ -z "$ERROR_LINE" ] || fail "log: $ERROR_LINE"
+! grep -aq 'WIIPOUT3_SHOT list missing or bad' "$LOG" || fail "the Wii did not read shots.txt"
 
 MODE_LINE="$(grep -a 'WIIPOUT3: video' "$LOG" | tr -d '\r' | head -n 1)"
 [ -n "$MODE_LINE" ] || fail "video mode line missing"
@@ -194,10 +215,11 @@ echo "${MODE_LINE#*WIIPOUT3: }"
 [ -z "$WANT_ASPECT" ] || case $MODE_LINE in *" $WANT_ASPECT,"*) ;; *) fail "aspect is not $WANT_ASPECT" ;; esac
 
 if [ "$SHOTS" = 1 ]; then
-	for NAME in menu race; do
+	for NAME in $SHOT_NAMES; do
 		PNG="$ROOT/$OUT/shots/$NAME.png"
 		[ -f "$PNG" ] || fail "shot $NAME missing (see $OUT/dolphin.log)"
-		[ "$(wc -c < "$PNG" | tr -d ' ')" -ge 5120 ] || fail "shot $NAME is under 5 KB"
+		# A near-black raw shot is a tiny PNG; renderer_check.sh compares its pixels instead.
+		[ "$SHOT_RAW" = 1 ] || [ "$(wc -c < "$PNG" | tr -d ' ')" -ge 5120 ] || fail "shot $NAME is under 5 KB"
 	done
 fi
 
