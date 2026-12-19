@@ -190,6 +190,12 @@ static void draw_picture(void)
     GX_End();
 }
 
+bool video_is_60hz(void)
+{
+    const uint32_t standard = mode->viTVMode >> 2;
+    return standard != VI_PAL && standard != VI_DEBUG_PAL;
+}
+
 void video_present(const LinkFrame *frame, const uint8_t *rgb)
 {
     if (rgb && frame->width && frame->height) {

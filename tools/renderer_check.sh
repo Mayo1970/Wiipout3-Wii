@@ -13,7 +13,7 @@ container() {
     (cd "$T" && grep -rlI "$(printf '\r')" . || true) | while IFS= read -r f; do
         sed -i 's/\r$//' "$T/$f"
     done
-    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD=/tmp/le MUSIC_CODECS=0 \
+    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD=/tmp/le MUSIC_CODECS=1 MUSIC_SNDFILE=0 \
         SDL_CFLAGS=-Isrc/wii/shim SDL_LIBS= /tmp/le/wiipout3-replay > "$OUT/ref-build.log" 2>&1 \
         || { tail -n 20 "$OUT/ref-build.log"; exit 2; }
     cd "$T"

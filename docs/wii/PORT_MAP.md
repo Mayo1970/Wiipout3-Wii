@@ -67,7 +67,7 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 
 | Unit | Use on Wii |
 |---|---|
-| `src/wii/*.c` (new) | window loop, video, GX present, input, audio out, files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20) |
+| `src/wii/*.c` (new) | window loop, video, GX present, input, audio out (`audio_out.c`, WP3-20), files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20) |
 | `src/link_pipe.c` | in-memory link to G |
 | `src/scene/scene.c` | decodes G's scene stream for Classic |
 | `src/classic/classic_{present,models,circuit,sky}.c` | Classic present |
@@ -99,8 +99,8 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 | `machine_main.c` | `disc_import.h` (SDL atomics, mutex) for `disc_image_open()` | Skip the disc-image path under `__wii__`, as under `__EMSCRIPTEN__`. Data comes only from extracted files. | WP3-12 |
 | `machine_main.c` | `platform.h` defines `SHIP_PROCESSES` for PowerPC, which pulls in `sys/socket.h`, `sys/wait.h`, `fork` snapshots, signals | Add `__wii__` to the hosts without machine processes in `include/wipe/platform.h`. | WP3-12 |
 | `game_stack.c` | `ucontext.h` (newlib has none) | Add a PowerPC EABI stack swap, as for AArch64: save r1, r14–r31, f14–f31, CR and LR. | WP3-12 |
-| `music_decode.c` | `SDL_IOStream`, `SDL_AudioStream` (resample and remix) | Use the `FILE` path, as on the web. Read only 44.1 kHz stereo FLAC, which the data tool writes, so no resampler is needed. | WP3-20 |
-| `music_source.c`, `music_playlist.c` | `SDL.h` (paths, folder walk, `SDL_malloc`, `SDL_asprintf`) | `dirent` and `stat` over libfat, and the Wii SDL shim header for the small helpers. | WP3-20 |
+| `music_decode.c` | `SDL_IOStream`, `SDL_AudioStream` (resample and remix) | Use the `FILE` path, as on the web. Read only 44.1 kHz stereo FLAC, which the data tool writes, so no resampler is needed. | Done (WP3-20): `src/wii/music_stream.c` replaces it on the Wii with a dr_flac worker and a ring. No SDL stream. |
+| `music_source.c`, `music_playlist.c` | `SDL.h` (paths, folder walk, `SDL_malloc`, `SDL_asprintf`) | `dirent` and `stat` over libfat, and the Wii SDL shim header for the small helpers. | Done (WP3-20): `src/wii/music_files.c` walks the folders with `dirent` and `stat`. `music_playlist.c` is built unchanged. Linked folders and copies stay stubs. |
 
 ### 4.2 G symbols the Wii libraries must supply
 

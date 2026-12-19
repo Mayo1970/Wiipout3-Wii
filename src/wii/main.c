@@ -4,10 +4,12 @@
 #include <fat.h>
 #include <gccore.h>
 #include <malloc.h>
+#include <ogc/lwp_watchdog.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "audio_out.h"
 #include "host.h"
 #include "input.h"
 #include "mem_report.h"
@@ -52,7 +54,10 @@ static void on_power(void)
 static bool exit_requested(void)
 {
     input_scan();
-    if (power_requested) SYS_ResetSystem(SYS_POWEROFF, 0, 0);
+    if (power_requested) {
+        audio_stop();
+        SYS_ResetSystem(SYS_POWEROFF, 0, 0);
+    }
     if (input_home_pressed()) return true;
     return reset_requested != 0;
 }
@@ -154,10 +159,27 @@ static bool host_exit_requested(void *ctx)
     return exit_requested();
 }
 
+enum { AUDIO_RATE = 44100, LATE_US = 100000, HALF_FIELD_US = 8333 };
+
+/* G's due time in ticks: each reply's SPU duration is added as it arrives. */
+static uint64_t pace_due;
+
+static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
+{
+    (void)ctx;
+    audio_submit(pcm, frames);
+    pace_due += microsecs_to_ticks((uint64_t)frames * 1000000 / AUDIO_RATE);
+}
+
+/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap. */
 static void host_frame_wait(void *ctx)
 {
     (void)ctx;
     VIDEO_WaitVSync();
+    if (gettime() > pace_due + microsecs_to_ticks(LATE_US)) pace_due = gettime();
+    if (video_is_60hz()) {
+        while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) VIDEO_WaitVSync();
+    }
 }
 
 #ifdef WIIPOUT3_SHOTS
@@ -254,15 +276,17 @@ int main(void)
     load_shots(root);
 #endif
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
-                                   host_memory, host_present, host_input};
+                                   host_memory, host_present, host_input, host_sound};
     if (!video_start_gx()) {
         printf("Wiipout3: GX setup failed. Press HOME to exit.\n");
         wait_for_exit();
         exit(0);
     }
+    if (!audio_start()) printf("Wiipout3: no sound, the game runs silent\n");
     console_on = false;
     bool matched = true;
     const char *error = host_run(&platform, root, demo, &matched);
+    audio_stop();
     if (demo) printf("Wiipout3: replay %s\n", matched ? "matched" : "did not match");
     if (error) {
         console_on = true;

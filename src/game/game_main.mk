@@ -15,8 +15,7 @@ MUSIC_SOURCE_SRCS := src/game/music_source.c
 endif
 GAME_MAIN_HEADERS := src/game/game_main.h src/game/game_state.h src/game/game_race.h src/game/game_race_menu.h src/game/nfe_runtime.h src/game/nfe_cards.h src/game/executable_data.h src/game/cpu_profile.h src/game/race_entry.h src/psyz/card.h $(GAME_LOADING_HEADERS)
 ifeq ($(WII_HOST),1)
-# The Wii has no music decoder or source until WP3-20; music_stub.c stands in.
-GAME_MAIN_UNITS := $(filter-out music_playlist music_decode music_source,$(GAME_MAIN_UNITS))
+GAME_MAIN_UNITS := $(filter-out music_decode music_source,$(GAME_MAIN_UNITS))
 endif
 GAME_MAIN_OBJS := $(addprefix $(BUILD)/game/game-main/,$(addsuffix .o,$(GAME_MAIN_UNITS)))
 GAME_MUSIC_OBJS := $(addprefix $(BUILD)/game/game-main/,music_playlist.o music_decode.o music_source.o)
@@ -27,8 +26,12 @@ $(GAME_MAIN_OBJS): $(BUILD)/game/game-main/%.o: src/game/%.c $(GAME_MAIN_HEADERS
 	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(GAME_UNIT_CFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 $(BUILD)/game/game-main/music_decode.o: $(MUSIC_CONFIG)
 ifeq ($(WII_HOST),1)
-GAME_MAIN_OBJS += $(BUILD)/game/game-main/music_stub.o
-$(BUILD)/game/game-main/music_stub.o: src/wii/music_stub.c $(GAME_MAIN_HEADERS) src/game/game_main.mk Makefile
+# The Wii's FLAC music: a worker thread decodes; the folders are read from the SD card.
+GAME_MAIN_OBJS += $(BUILD)/game/game-main/wii_music_stream.o $(BUILD)/game/game-main/wii_music_files.o
+$(BUILD)/game/game-main/wii_music_stream.o: src/wii/music_stream.c src/wii/music_stream.h src/game/music_decode.h third_party/dr_flac.h $(MUSIC_CONFIG) src/game/game_main.mk Makefile
+	mkdir -p $(dir $@)
+	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(SDL_CFLAGS) $(MUSIC_CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
+$(BUILD)/game/game-main/wii_music_files.o: src/wii/music_files.c src/game/music_source.h src/game/music_decode.h $(GAME_MAIN_HEADERS) src/game/game_main.mk Makefile
 	mkdir -p $(dir $@)
 	$(CC) $(GAME_GRAPHICS_CFLAGS) -Ithird_party $(SDL_CFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 endif
