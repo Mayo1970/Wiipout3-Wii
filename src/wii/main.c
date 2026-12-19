@@ -13,6 +13,7 @@
 #include "host.h"
 #include "input.h"
 #include "mem_report.h"
+#include "profile.h"
 #include "saves.h"
 #include "shots.h"
 #include "video.h"
@@ -175,6 +176,14 @@ static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
 
 /* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
  * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
+/* A vsync wait is idle time for the profiler; the caller's slot comes back after it. */
+static void vsync_idle(void)
+{
+    const ProfileSlot slot = profile_enter(PROFILE_IDLE);
+    VIDEO_WaitVSync();
+    profile_enter(slot);
+}
+
 static void host_frame_wait(void *ctx)
 {
     (void)ctx;
@@ -182,9 +191,9 @@ static void host_frame_wait(void *ctx)
     const uint64_t now = gettime();
     if (now > pace_due + microsecs_to_ticks(LATE_US)) pace_due = now;
     if (now >= pace_due) return;
-    VIDEO_WaitVSync();
+    vsync_idle();
     if (video_is_60hz()) {
-        while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) VIDEO_WaitVSync();
+        while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) vsync_idle();
     } else {
         // 50 Hz vsyncs run a little faster than G's fields; this lead must not hide a later delay.
         const uint64_t limit = gettime() + microsecs_to_ticks(FIELD_US);
@@ -201,6 +210,9 @@ static bool movie;
 static bool host_skip_picture(void *ctx)
 {
     (void)ctx;
+#ifdef WIIPOUT3_PROFILE
+    return false; /* the profile build does every field's full work */
+#endif
     static int drops;
     const bool skip = gettime() > pace_due + microsecs_to_ticks(movie ? MOVIE_DROP_US : DROP_US) && drops < MAX_DROPS;
     drops = skip ? drops + 1 : 0;
@@ -230,10 +242,16 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
     (void)ctx;
 #ifndef WIIPOUT3_SHOTS
     movie = frame->rgb24;
+#ifdef WIIPOUT3_PROFILE
+    while (video_flip_pending()) vsync_idle();
+#else
     // Without the vsync wait, the other XFB can still be on screen.
     if (video_flip_pending()) return;
 #endif
+#endif
+    const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
     video_present(frame, rgb);
+    profile_enter(slot);
 #ifdef WIIPOUT3_SHOTS
     const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
     if (!shot) return;

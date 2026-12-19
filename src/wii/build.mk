@@ -4,7 +4,7 @@ DEVKITPRO ?= /opt/devkitpro
 # WII_GX=0 keeps the software rasteriser for G's GPU instead of GX.
 WII_GX ?= 1
 # Debug and software-raster objects differ from release ones, so they get their own trees.
-WII_BUILD ?= $(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii)$(if $(filter 0,$(WII_GX)),-soft)
+WII_BUILD ?= $(if $(filter 1,$(WII_PROFILE)),build/wii-profile,$(if $(filter 1,$(WII_DEBUG)),build/wii-debug,build/wii))$(if $(filter 0,$(WII_GX)),-soft)
 WII_TOOLS := $(DEVKITPRO)/devkitPPC/bin/powerpc-eabi-
 # -mrvl predefines __wii__, HW_RVL and GEKKO.
 WII_ARCH := -mrvl -mcpu=750 -meabi -mhard-float
@@ -22,6 +22,10 @@ endif
 ifeq ($(WII_INPUT_LOG),1)
 WII_CC += -DWIIPOUT3_INPUT_LOG
 endif
+# WII_PROFILE=1 logs per-field subsystem times; --wrap keeps the worker's SD reads out of its decode time.
+ifeq ($(WII_PROFILE),1)
+WII_CC += -DWIIPOUT3_PROFILE -Wl,--wrap=fread
+endif
 WII_LIBS := -L$(DEVKITPRO)/libogc/lib/wii -lwiiuse -lbte -lfat -lasnd -logc -lm
 WII_ELF2DOL := $(DEVKITPRO)/tools/bin/elf2dol
 WII_DIST := dist/apps/wiipout3
@@ -37,16 +41,19 @@ $(BUILD)/wii:
 	mkdir -p $@
 
 ifeq ($(WII_HOST),1)
-$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_report.h src/wii/saves.h src/wii/shots.h src/wii/video.h src/wii/audio_out.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_report.h src/wii/profile.h src/wii/saves.h src/wii/shots.h src/wii/video.h src/wii/audio_out.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/input.o: src/wii/input.c src/wii/input.h include/wipe/link.h include/wipe/pad.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h include/wipe/link.h | $(BUILD)/wii
+$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h src/wii/profile.h include/wipe/link.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h include/wipe/gpu.h | $(BUILD)/wii
+$(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h src/wii/profile.h include/wipe/gpu.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/wii/profile.o: src/wii/profile.c src/wii/profile.h include/wipe/link.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/wii
@@ -58,7 +65,7 @@ $(BUILD)/wii/saves.o: src/wii/saves.c src/wii/saves.h include/wipe/card_image.h 
 $(BUILD)/wii/audio_out.o: src/wii/audio_out.c src/wii/audio_out.h src/wii/music_stream.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/link_pipe.o \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/link_pipe.o \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
@@ -78,7 +85,7 @@ $(BUILD)/wii/shots.o: src/wii/shots.c src/wii/shots.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 $(BUILD)/wii/movie_sound.o: src/wii/movie_sound.c src/wii/movie_sound.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
-$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/wii/movie_sound.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/wii/movie_sound.h src/wii/profile.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 .PHONY: wiipout3-replay

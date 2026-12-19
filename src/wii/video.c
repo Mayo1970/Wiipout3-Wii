@@ -4,6 +4,7 @@
 #ifdef WIIPOUT3_GX
 #include "gpu_gx.h"
 #endif
+#include "profile.h"
 
 #include <gccore.h>
 #include <malloc.h>
@@ -122,6 +123,7 @@ static void window_state(void)
 /* RGB24 rows to 4x4 RGB565 tiles, the layout GX reads; padding texels stay black. */
 static void convert_picture(const uint8_t *rgb)
 {
+    const ProfileSlot slot = profile_enter(PROFILE_PICTURE);
     uint16_t *out = texels;
     for (uint32_t ty = 0; ty < tex_h; ty += 4) {
         for (uint32_t tx = 0; tx < tex_w; tx += 4) {
@@ -140,6 +142,7 @@ static void convert_picture(const uint8_t *rgb)
     }
     DCFlushRange(texels, tex_w * tex_h * 2);
     GX_InvalidateTexAll();
+    profile_enter(slot);
 }
 
 #ifdef WIIPOUT3_GX
@@ -214,7 +217,9 @@ void video_present(const LinkFrame *frame, const uint8_t *rgb)
 #ifdef WIIPOUT3_GX
     // G drew on its own thread. Its watermark suspend must end (FIFO empty) before this thread takes GX,
     // or the resume goes to this thread and G, if suspended while it waits for the next ask, never runs.
+    const ProfileSlot wait_slot = profile_enter(PROFILE_GX_WAIT);
     GX_DrawDone();
+    profile_enter(wait_slot);
     GX_SetCurrentGXThread();
     gpu_gx_yield();
     window_state();
@@ -224,7 +229,9 @@ void video_present(const LinkFrame *frame, const uint8_t *rgb)
 #endif
     if (have_picture) draw_picture();
     GX_CopyDisp(xfb[back], GX_TRUE);
+    const ProfileSlot done_slot = profile_enter(PROFILE_GX_WAIT);
     GX_DrawDone();
+    profile_enter(done_slot);
     VIDEO_SetNextFramebuffer(xfb[back]);
     VIDEO_Flush();
     on_screen = xfb[back];
