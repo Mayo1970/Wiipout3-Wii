@@ -9,6 +9,13 @@
 #include "../../include/wipe/demo.h"
 #include "../../include/wipe/link.h"
 
+/* What the menus change in live play. */
+typedef struct {
+    LinkOriginal original;      /* only the present ones are given to G */
+    uint32_t language;          /* 0 asks at the start; otherwise retail language index + 1 */
+    bool music, skip_movies;
+} HostOptions;
+
 typedef struct {
     void *ctx;
     /* Starts entry(arg) on a thread with room for G; false if it cannot. */
@@ -30,6 +37,10 @@ typedef struct {
     void (*sound)(void *ctx, const int16_t *pcm, uint32_t frames);
     /* Optional. True to run the next field without its picture; present is not called for it then. */
     bool (*skip_picture)(void *ctx);
+    /* Optional. G starts live play with these, and a change in the menus comes back here. Without them G shows
+     * the retail Options pages, whose Audio and Video pages it cannot draw. */
+    HostOptions *options;
+    void (*options_changed)(void *ctx);
 } HostPlatform;
 
 /* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;

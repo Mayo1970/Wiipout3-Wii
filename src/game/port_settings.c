@@ -261,6 +261,11 @@ static const uint8_t *settings_rows(ShipSettingsPage page, const LinkSettings *v
 static bool row_visible(const ShipGame *game, ShipSettingsPage section, unsigned row, bool paused)
 {
     const LinkSettings *values = &game->port_settings.values;
+#ifdef SHIP_WII_HOST
+    /* The Wii host has nothing behind these rows: its video mode and pad layout are fixed. */
+    if (row == ASPECT || row == DITHER || row == POSITION_PAGE || row == OVERLAY || row == AUTO_RECORD ||
+        row == ANALOG_AIRBRAKES || row == ADAPTIVE_AIRBRAKES) return false;
+#endif
     if (row == DISC_FILES) return !paused && game->port_settings.input_menu.disc != LINK_DISC_NONE;
     if (row == ADD_MUSIC || row == REMOVE_MUSIC) {
 #ifdef __EMSCRIPTEN__

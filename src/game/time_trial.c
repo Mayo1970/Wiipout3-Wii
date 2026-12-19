@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "asset.h"
+#include "save_order.h"
 #include <libapi.h>
 #include "wipe/file_replace.h"
 #include "wipe/trial_card.h"
@@ -27,6 +28,7 @@ _Static_assert(offsetof(Recording, bits) == 0xe8 && sizeof(ShipTrialPose) == LIN
 static bool read_header(const uint8_t *image, Recording *r)
 {
     memcpy(r, image + CARD_HEADER, RECORD_HEADER);
+    ship_save_order_recording(r);
     return !memcmp(image, "SC", 2) && image[3] == 2 && r->race_phase == 1 &&
         r->track_id >= 1 && r->track_id <= 22 && r->speed_class < 4 && r->racer_count == 2 &&
         r->ships[0] == ship_racer_primary(2, 0) && r->ships[1] == 1 && r->classes[0] < 8 && r->classes[1] < 8 &&
@@ -249,11 +251,14 @@ static bool load_trial(ShipTrial *t, const char *path, bool detached, bool poses
     }
     if (ok && poses) {
         uint32_t n;
-        ok = fread(&n, sizeof n, 1, f) == 1 && n && n <= LINK_TRIAL_MAX_POSES;
+        ok = fread(&n, sizeof n, 1, f) == 1;
+        ship_save_order(&n, sizeof n, 1);
+        ok = ok && n && n <= LINK_TRIAL_MAX_POSES;
         if (ok) {
             t->poses = malloc(n * sizeof *t->poses);
-            ok = t->poses && fread(t->poses, sizeof *t->poses, n, f) == n && fgetc(f) == EOF &&
-                 valid_poses(t->poses, n);
+            ok = t->poses && fread(t->poses, sizeof *t->poses, n, f) == n && fgetc(f) == EOF;
+            for (uint32_t i = 0; ok && i < n; ++i) ship_save_order_pose(&t->poses[i]);
+            ok = ok && valid_poses(t->poses, n);
             if (ok) t->pose_count = n;
             else { free(t->poses); t->poses = NULL; }
         }
@@ -278,7 +283,9 @@ bool ship_trial_load(ShipTrial *t)
 void ship_trial_restore(const ShipTrial *t, Recording *remote)
 {
     memcpy(remote, t->image + CARD_HEADER, RECORD_HEADER);
+    ship_save_order_recording(remote);
     memcpy(remote->bits, t->image + CONTROL_OFFSET, CONTROL_BYTES);
+    ship_save_order(remote->bits, 2, CONTROL_BYTES / 2);
 }
 
 static bool pose_write(FILE *f, const ShipReplaySample *s, const ShipGameRace *race, int32_t clock, unsigned phase)
@@ -286,6 +293,7 @@ static bool pose_write(FILE *f, const ShipReplaySample *s, const ShipGameRace *r
     ShipTrialPose p = {.clock = clock, .phase = phase, .section = s->section ? (int32_t)(s->section - race->circuit.circuit.sections) : -1};
     memcpy(p.position, s->position, sizeof p.position);
     memcpy(p.angle, s->angle, sizeof p.angle);
+    ship_save_order_pose(&p);
     return fwrite(&p, sizeof p, 1, f) == 1;
 }
 
@@ -301,10 +309,12 @@ void ship_game_trial_save(ShipGame *game)
     uint8_t image[16384] = {0};
     memcpy(image, t->header, 256);
     memcpy(image + CARD_HEADER, r, RECORD_HEADER);
+    ship_save_order_recording(image + CARD_HEADER);
     int32_t clock = race_ships[player].race_time;
     ship_trial_card_time(image, (unsigned)clock);
     ship_asset_put32(image + CARD_HEADER + offsetof(Recording, clock), (uint32_t)clock);
     memcpy(image + CONTROL_OFFSET, r->bits, CONTROL_BYTES);
+    ship_save_order(image + CONTROL_OFFSET, 2, CONTROL_BYTES / 2);
     if (!detached && (game->port_settings.values.input_devices & LINK_INPUT_RETAIL_TRIAL))
         memcpy(image + INPUT_MAGIC_OFFSET, RETAIL_INPUT_MAGIC, 4);
     char path[1536], tmp[1552];
@@ -339,7 +349,8 @@ void ship_game_trial_save(ShipGame *game)
     bool ok = f && fwrite(image, 1, sizeof image, f) == sizeof image;
     if (ok && replay->count) {
         const size_t count = replay->count + replay->sample_count;
-        const uint32_t n = (uint32_t)count;
+        uint32_t n = (uint32_t)count;
+        ship_save_order(&n, sizeof n, 1);
         ok = count <= LINK_TRIAL_MAX_POSES && n && fwrite(&n, sizeof n, 1, f) == 1;
         for (size_t i = 0; ok && i < replay->count; i++) {
             const ShipReplayFrame *frame = &replay->frames[i];

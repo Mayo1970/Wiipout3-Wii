@@ -80,6 +80,21 @@ Results in Dolphin, with a temporary build that also plays the two ending movies
 - The sound has no underrun in the movies. It matches the XA sound on the disc and stays in step with the picture. PSYGLEED is silent by design: the game plays it at volume 0.
 - Dolphin does not model the speed of a real SD card or memory. The movies are not tested on hardware.
 
+## Saves (WP3-22)
+
+Two temporary tests checked the saves. No race, renderer or sound check was run in Dolphin.
+
+| Test | Result |
+|---|---|
+| Three boots on one SD image in Dolphin, with a GameCube pad | The game makes both cards and the settings file. The language, the music volume and a new player name are there at the next boot. Menu Exit ends the app. |
+| A card with only its `.bak` copy at boot | The game takes the copy back. |
+| A Time Trial on a little-endian and a big-endian host | The game save, the ghost on the card and the `.trial` file are identical, byte for byte. |
+| `sh tools/endian_check.sh` | race1.dmo: 62 of 62 checks match on both hosts. |
+
+- A replay (`autoplay.dmo`) gets no card and no settings, because a recording starts from its own state.
+- Live play now uses Ship3out's Options pages. G cannot draw the retail Audio Setup page and stopped there. The rows that do nothing on the Wii are hidden.
+- USB is not tested, because the smoke has only an SD card. Nothing is tested on hardware.
+
 ## Mesa version
 
 The Dolphin image pins `mesa-vulkan-drivers` to 24.0.5. With Mesa 25.2.8, lavapipe reached about 260,000 memory maps of 4 KB at race1's G frame 1263. That is the kernel's `vm.max_map_count`, so the next `mmap` failed and Dolphin crashed. With 24.0.5 the replay stays near 1,600 maps.

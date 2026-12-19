@@ -17,7 +17,7 @@ You must supply your own legally obtained copy of the game. Wiipout3 includes no
 - [ ] Rumble on the Wii Remote and the GameCube controller.
 - [ ] Sound effects (PlayStation SPU) and the CD soundtrack. Code in place (WP3-20); not yet checked on hardware.
 - [ ] Intro and ending movies at full speed. Code in place (WP3-21); not yet checked on hardware.
-- [ ] Memory card saves on SD or USB.
+- [ ] Memory card saves and settings on SD or USB. Code in place (WP3-22); not yet checked on hardware.
 - [ ] 60 FPS on hardware.
 
 ## Game requirements
@@ -57,7 +57,7 @@ The layout follows [Wiipout](https://github.com/Mayo1970/Wiipout). WipEout 3 has
 | Menu select | 2 | A | B (bottom) | A |
 | Menu back | 1 | B | Y (left) or A (right) | B or X |
 | Pause/start | Plus | Plus | Plus | Start |
-| Exit to Homebrew Channel | HOME | HOME | HOME | None |
+| Exit to Homebrew Channel | HOME or menu Exit | HOME or menu Exit | HOME or menu Exit | Menu Exit |
 
 Player 2 uses Wii Remote 2 and GameCube port 2, with the same controls as Player 1.
 

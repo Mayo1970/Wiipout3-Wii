@@ -182,6 +182,36 @@ static bool checkpoint_due(const Session *s)
            (demo_check(s->demo, &s->cursor, s->race_k, &hash) || demo_check(s->demo, &s->cursor, s->race_k + 1, &hash));
 }
 
+/* The desktop's live menus, without the rows for a window, a renderer choice or input mappings. */
+static void live_settings(const HostOptions *options, LinkAsk *ask)
+{
+    ask->original = options->original;
+    ask->original.present |= LINK_ORIGINAL_KEEP;
+    ask->settings = (LinkSettings){
+        .flags = LINK_SETTINGS_ENABLED | LINK_SETTINGS_CATEGORIES | LINK_SETTINGS_VIDEO_V2 | LINK_SETTINGS_MOVIE_OPTION |
+                 LINK_SETTINGS_NAME_EDITOR | LINK_SETTINGS_GAME_MENU | LINK_SETTINGS_MENU_BACK |
+                 (options->language << LINK_SETTINGS_LANGUAGE_SHIFT) |
+                 (options->music ? LINK_SETTINGS_MUSIC : 0) | (options->skip_movies ? LINK_SETTINGS_SKIP_MOVIES : 0),
+        .dither = COLOUR_DITHER,
+        /* Stock trial controls, as desktop live play asks: a saved ghost is marked for them. */
+        .input_devices = LINK_INPUT_FIXED_DISPLAY | LINK_INPUT_RETAIL_TRIAL,
+    };
+}
+
+/* Takes the changes that a reply carries; true when there is one. */
+static bool take_options(HostOptions *options, const LinkFrame *frame)
+{
+    const bool original = (frame->original.present & LINK_ORIGINAL_ALL) != 0;
+    const uint32_t flags = frame->settings.flags;
+    if (original) options->original = frame->original;
+    if (flags & LINK_SETTINGS_ENABLED) {
+        options->language = (flags & LINK_SETTINGS_LANGUAGE_MASK) >> LINK_SETTINGS_LANGUAGE_SHIFT;
+        options->music = (flags & LINK_SETTINGS_MUSIC) != 0;
+        options->skip_movies = (flags & LINK_SETTINGS_SKIP_MOVIES) != 0;
+    }
+    return original || (flags & LINK_SETTINGS_ENABLED);
+}
+
 /* One ask and its reply. A recording's ask carries its input and the start
  * words of its races; the picture is kept for the checkpoint hash. */
 static const char *exchange(Session *s)
@@ -209,8 +239,7 @@ static const char *exchange(Session *s)
         ask.scene_flags = s->demo_checks ? LINK_SCENE_RETAIN_PICTURE : 0;
         if (race_demo) ask.race_demo = s->entered ? LINK_RACE_BLIND : s->last.ok ? 0 : LINK_RACE_ENTER;
     }
-    /* Stereo until the player picks mono, as the desktop's default; G itself boots with retail's mono. */
-    if (!d) ask.original = (LinkOriginal){.present = 1u << LINK_ORIGINAL_MONO};
+    if (!d && s->platform->options) live_settings(s->platform->options, &ask);
     if (!d && s->platform->input) s->platform->input(s->platform->ctx, &s->last, &ask);
     if (!io(s, &ask, sizeof ask, true)) return "the machine went away";
     if (race_demo && (ask.race_demo & LINK_RACE_ENTER)) {
@@ -224,6 +253,8 @@ static const char *exchange(Session *s)
     const char *error = receive_reply(s, &frame);
     if (error) return error;
     if (present) s->platform->present(s->platform->ctx, &frame, frame.picture == LINK_PICTURE_RGB ? s->picture : NULL);
+    if (!d && s->platform->options && take_options(s->platform->options, &frame))
+        s->platform->options_changed(s->platform->ctx);
     s->last = frame;
     return NULL;
 }
@@ -349,6 +380,7 @@ static const char *run_frames(Session *s)
         if (error) return error;
         memory_mark(s, NULL);
         if (s->demo && demo_over(s->demo, &s->cursor)) return NULL;
+        if (!s->demo && (s->last.game_flags & LINK_GAME_EXIT)) return NULL;
         s->platform->frame_wait(s->platform->ctx);
     }
 }
