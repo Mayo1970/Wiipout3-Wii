@@ -89,6 +89,7 @@ Two temporary tests checked the saves. No race, renderer or sound check was run 
 | Three boots on one SD image in Dolphin, with a GameCube pad | The game makes both cards and the settings file. The language, the music volume and a new player name are there at the next boot. Menu Exit ends the app. |
 | A card with only its `.bak` copy at boot | The game takes the copy back. |
 | A Time Trial on a little-endian and a big-endian host | The game save, the ghost on the card and the `.trial` file are identical, byte for byte. |
+| The start of a race against that ghost, on both hosts | The pictures are identical, with the ghost from the card and from the `.trial` file. |
 | `sh tools/endian_check.sh` | race1.dmo: 62 of 62 checks match on both hosts. |
 
 - A replay (`autoplay.dmo`) gets no card and no settings, because a recording starts from its own state.
