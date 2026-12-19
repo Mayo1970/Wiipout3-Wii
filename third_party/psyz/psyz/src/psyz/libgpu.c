@@ -357,7 +357,17 @@ static int GPU_DataWrite(RECT* rect, void* data) {
      * until the next blank. */
     if (words >= 16) {
         Psyz_GpuBackendGP1(0x04000002u);
+#ifdef __wii__
+        /* Blocks let the rasterizer store whole rows; a call per word is too slow for movies. */
+        PsyzGpuWord block[256];
+        for (size_t i = cpu_words; i < words;) {
+            int n = 0;
+            while (n < 256 && i < words) block[n++] = ship_asset_u32(pixels + i++ * 4);
+            Psyz_GpuBackendGP0List(block, n);
+        }
+#else
         for (size_t i = cpu_words; i < words; ++i) Psyz_GpuBackendGP0(ship_asset_u32(pixels + i * 4));
+#endif
     }
 #else
     Draw_LoadImage(rect, data);

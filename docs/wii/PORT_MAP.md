@@ -67,7 +67,7 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 
 | Unit | Use on Wii |
 |---|---|
-| `src/wii/*.c` (new) | window loop, video, GX present, input, audio out (`audio_out.c`, WP3-20), files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20) |
+| `src/wii/*.c` (new) | window loop, video, GX present, input, audio out (`audio_out.c`, WP3-20), movie sound (`movie_sound.c`, WP3-21), files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20, WP3-21) |
 | `src/link_pipe.c` | in-memory link to G |
 | `src/scene/scene.c` | decodes G's scene stream for Classic |
 | `src/classic/classic_{present,models,circuit,sky}.c` | Classic present |

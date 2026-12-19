@@ -57,9 +57,28 @@ Results in Dolphin:
 | race1.dmo, PAL 576i and NTSC 480i | 0 | Disc track 8, at the right speed from start to end |
 | Live race with a GameCube pad | 1, in its first seconds | The same track, in stereo |
 
-Loading stalls and the intro movie still give gaps. A recording plays in mono, because the game starts in mono and a replay keeps that. Live play starts in stereo.
+Loading stalls still give gaps. A recording plays in mono, because the game starts in mono and a replay keeps that. Live play starts in stereo.
 
 The race needs up to 25 ms per field, and a PAL field is 20 ms. A late field drops its picture, not its sound, until WP3-30 makes the game faster.
+
+## Movies (WP3-21)
+
+All five STR movies play at full speed, so none is skipped by default. START or Cross still skips one, as in the original game.
+
+Results in Dolphin, with a temporary build that also plays the two ending movies at boot and logs the Wii's clock. PAL 576i and NTSC 480i give the same picture counts:
+
+| Movie | Length | Time on the Wii, PAL / NTSC | Pictures shown |
+|---|---|---|---|
+| PSYG (logo) | 14.07 s | 14.06 / 14.07 s | 349 of 350 |
+| PSYGLEED (logo) | 13.29 s | 13.24 / 13.28 s | 330 of 331 |
+| WO3 (intro) | 85.09 s | 84.92 / 85.09 s | 2123 of 2124 |
+| CURLY44 (ending) | 9.89 s | 9.88 / 9.89 s | 245 of 246 |
+| CURLY44B (ending) | 9.89 s | 9.88 / 9.89 s | 245 of 246 |
+
+- A picture has 40 ms. Reading, decoding and upload take 10.5 to 12.5 ms of it; before WP3-21 they took 41 to 50 ms.
+- The decoder gives the same pixels as before on every picture of the five movies, on little-endian and big-endian.
+- The sound has no underrun in the movies. It matches the XA sound on the disc and stays in step with the picture. PSYGLEED is silent by design: the game plays it at volume 0.
+- Dolphin does not model the speed of a real SD card or memory. The movies are not tested on hardware.
 
 ## Mesa version
 

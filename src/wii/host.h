@@ -26,7 +26,7 @@ typedef struct {
     void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb);
     /* Optional. Fills live input; not called during a replay. */
     void (*input)(void *ctx, const LinkFrame *last, LinkAsk *ask);
-    /* Optional. Each reply's SPU mix: native s16 stereo at 44.1 kHz, `frames` frames, maybe 0. */
+    /* Optional. Each reply's SPU mix with the movie sound: native s16 stereo at 44.1 kHz, `frames` frames, maybe 0. */
     void (*sound)(void *ctx, const int16_t *pcm, uint32_t frames);
     /* Optional. True to run the next field without its picture; present is not called for it then. */
     bool (*skip_picture)(void *ctx);
