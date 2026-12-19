@@ -1,6 +1,6 @@
 # Smoke tests in Dolphin
 
-Both scripts need Docker and run headless. Their output goes to `build/`.
+The scripts need Docker and run headless. Their output goes to `build/`.
 
 ## Boot and shot smoke
 
@@ -37,6 +37,12 @@ Result for WP3-17, with the GX path:
 | Race, final lap banner | 3600 | 1.40% |
 
 The race differences are the edge, texel and dither differences listed in [GX_GPU.md](GX_GPU.md). No polygon is missing or misplaced.
+
+## Input check
+
+`sh tools/input_smoke.sh` builds with `WII_INPUT_LOG=1`, which logs each pad word and analog value that G gets. It drives Dolphin's pipe controllers through the menus and into a race. It runs twice: with the Wii Remote as Player 1 and the GameCube pad as Player 2, then the other way around. `SMOKE_ASSETS` and `DOLPHIN_IMAGE` work as above.
+
+The checks cover each button, stick and tilt of the four layouts, the pause menu, and an extension swap with a button held. The logs are in `build/input-smoke/`.
 
 ## Mesa version
 
