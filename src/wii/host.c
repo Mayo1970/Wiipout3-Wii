@@ -2,6 +2,7 @@
  * replay follows src/main.c for one G: no E, dev, recording or presentation. */
 #include "host.h"
 #include "movie_sound.h"
+#include "profile.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -117,9 +118,11 @@ static const char *receive_reply(Session *s, LinkFrame *frame)
         }
     }
     if (s->platform->sound) {
+        const ProfileSlot link_slot = profile_enter(PROFILE_SOUND_OUT);
         movie_sound_put(xa_pcm, frame->xa_frames, frame->xa_serial);
         movie_sound_mix(spu_pcm, frame->spu_frames, frame->xa_rate);
         s->platform->sound(s->platform->ctx, spu_pcm, frame->spu_frames);
+        profile_enter(link_slot);
     }
     if (frame->semantic_bytes > LINK_MAX_SEMANTIC || !discard(s, frame->semantic_bytes)) return "bad semantic";
     if (frame->spu_writes > LINK_MAX_SPU_WRITES ||
@@ -159,7 +162,7 @@ static void choose_input(Session *s, uint32_t *pad, LinkControllers *devices, ui
         *pad = demo_pad(s->demo, &s->cursor, s->sent_phase, s->last.screen);
         *devices = s->cursor.controllers;
     }
-    *dev_bits = s->part == DEMO_RACE ? s->cursor.dev : 0;
+    *dev_bits = race_demo || s->part == DEMO_RACE ? s->cursor.dev : 0;
     if (s->part == DEMO_BOOT) return;
     const uint32_t pad_now = *pad;
     const LinkControllers devices_now = *devices;
@@ -226,6 +229,7 @@ static const char *exchange(Session *s)
     const bool race_demo = d && demo_race_setup(d) != NULL;
     if (d) {
         choose_input(s, &ask.pad, &ask.controllers, &ask.dev);
+        if (race_demo) ask.settings = s->cursor.settings;
         ask.menu_tap = s->cursor.menu_tap;
         memcpy(ask.text, s->cursor.text, sizeof ask.text);
         if (s->cursor.resume) ask.resume = *s->cursor.resume;
@@ -238,9 +242,13 @@ static const char *exchange(Session *s)
         ask.second_restart = demo_restart_second(d, s->last.restarts + 1);
         ask.scene_flags = s->demo_checks ? LINK_SCENE_RETAIN_PICTURE : 0;
         if (race_demo) ask.race_demo = s->entered ? LINK_RACE_BLIND : s->last.ok ? 0 : LINK_RACE_ENTER;
+#ifdef WIIPOUT3_PROFILE
+        ask.scene_flags |= LINK_SCENE_PROFILE; /* G installs its phase hooks only when this is set */
+#endif
     }
     if (!d && s->platform->options) live_settings(s->platform->options, &ask);
     if (!d && s->platform->input) s->platform->input(s->platform->ctx, &s->last, &ask);
+    profile_enter(PROFILE_LINK);
     if (!io(s, &ask, sizeof ask, true)) return "the machine went away";
     if (race_demo && (ask.race_demo & LINK_RACE_ENTER)) {
         const LinkRaceSetup *setup = demo_race_setup(d);
@@ -251,6 +259,7 @@ static const char *exchange(Session *s)
     /* Static: a stopped machine's reason (frame.detail) outlives this call. */
     static LinkFrame frame;
     const char *error = receive_reply(s, &frame);
+    profile_enter(PROFILE_HOST);
     if (error) return error;
     if (present) s->platform->present(s->platform->ctx, &frame, frame.picture == LINK_PICTURE_RGB ? s->picture : NULL);
     if (!d && s->platform->options && take_options(s->platform->options, &frame))
@@ -282,6 +291,7 @@ static const char *check_field(Session *s)
 /* Part changes, as main.c does them: menu settling, the line and the menu. */
 static void change_part(Session *s)
 {
+    if (demo_race_setup(s->demo)) return;
     const LinkPhase next = (LinkPhase)s->last.phase;
     bool to_race = next == PHASE_RACE && s->part != DEMO_RACE;
     bool to_menu = next == PHASE_MENU && s->part == DEMO_RACE;
@@ -382,6 +392,7 @@ static const char *run_frames(Session *s)
         if (s->demo && demo_over(s->demo, &s->cursor)) return NULL;
         if (!s->demo && (s->last.game_flags & LINK_GAME_EXIT)) return NULL;
         s->platform->frame_wait(s->platform->ctx);
+        profile_field(&s->last);
     }
 }
 
@@ -395,12 +406,13 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     *matched = true;
     s.picture = demo || platform->present ? malloc((size_t)LINK_MAX_W * LINK_MAX_H * 3) : NULL;
     if (demo) {
-        if (demo_session(demo) >= 0) {
+        if (demo_session(demo) >= 0 && !demo_race_setup(demo)) {
             say(&s, "WIIPOUT3: native recordings are not replayed here\n");
             *matched = false;
             return "native recording";
         }
         s.demo_checks = demo_check_count(demo);
+        if (demo_race_setup(demo)) s.cursor.settings = demo_settings(demo);
     }
     setenv("SHIP3OUT_PADS", demo && demo_pads(demo) == 1 ? "1" : "2", 1);
 

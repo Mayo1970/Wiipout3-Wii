@@ -10,6 +10,9 @@
 #include <arm_neon.h>
 #endif
 
+#ifdef WIIPOUT3_PROFILE
+#include "wii/profile.h"
+#endif
 #if defined(WIIPOUT3_GX) && !defined(SHIP_CLASSIC_RASTER)
 #include "wii/gpu_gx.h"
 #define GPU_GX 1
@@ -1745,7 +1748,13 @@ const uint8_t *gpu_scanout_at(int x, int y)
             return NULL;
         }
     }
+#ifdef WIIPOUT3_PROFILE
+    const ProfileSlot slot = profile_enter(PROFILE_PICTURE);
+#endif
     compose_display(scan_rows, scan_stride, x & 0x3FF, y & 0x1FF);
+#ifdef WIIPOUT3_PROFILE
+    profile_enter(slot);
+#endif
     scan_rgb24 = disp_24bit;
     scan_valid = true;
     return scan_rows;

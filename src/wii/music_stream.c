@@ -14,6 +14,7 @@
 
 #include "../game/music_decode.h"
 #include "music_stream.h"
+#include "profile.h"
 
 /* As src/dr_flac_impl.c, so both see one drflac struct. */
 #define DR_FLAC_BUFFER_SIZE 65536
@@ -92,14 +93,18 @@ static void decode_track(drflac *flac, uint32_t gen)
             usleep(FULL_PAUSE_US);
             continue;
         }
+        profile_worker_begin();
         const drflac_uint64 got = drflac_read_pcm_frames_s16(flac, BLOCK, decode_buf);
+        profile_worker_end();
 
         SDL_LockMutex(lock);
         if (gen != generation) {
             SDL_UnlockMutex(lock);
             return;
         }
+        profile_worker_begin();
         copy_in(write_pos, decode_buf, (uint32_t)got);
+        profile_worker_end();
         write_pos += (uint32_t)got;
         has_data = true;
         if (!got) finished = true;
@@ -117,7 +122,9 @@ static void decode_track(drflac *flac, uint32_t gen)
 
 static void play(uint32_t gen, char *path)
 {
+    profile_worker_begin();
     drflac *flac = drflac_open_file(path, NULL);
+    profile_worker_end();
     free(path);
     const bool ok = flac && flac->sampleRate == RATE && flac->channels == 2 && flac->bitsPerSample == 16;
 
@@ -210,10 +217,17 @@ ShipMusicDecoder *ship_music_decode_open(const char *path, const char *name, Shi
 size_t ship_music_decode_read(ShipMusicDecoder *decoder, int16_t *stereo, size_t frames)
 {
     if (!decoder || !frames) return 0;
+    const ProfileSlot slot = profile_enter(PROFILE_MUSIC_READ);
     if (!decoder->started) {
-        if (!ensure_started()) return 0;
+        if (!ensure_started()) {
+            profile_enter(slot);
+            return 0;
+        }
         char *copy = malloc(strlen(decoder->path) + 1);
-        if (!copy) return 0;
+        if (!copy) {
+            profile_enter(slot);
+            return 0;
+        }
         strcpy(copy, decoder->path);
         decoder->started = true;
         SDL_LockMutex(lock);
@@ -230,6 +244,7 @@ size_t ship_music_decode_read(ShipMusicDecoder *decoder, int16_t *stereo, size_t
     SDL_LockMutex(lock);
     if (failed && write_pos == read_pos) {
         SDL_UnlockMutex(lock);
+        profile_enter(slot);
         return 0;
     }
     const uint32_t queued = write_pos - read_pos;
@@ -244,6 +259,7 @@ size_t ship_music_decode_read(ShipMusicDecoder *decoder, int16_t *stereo, size_t
         if (has_data) starved += (uint32_t)(frames - n);
     }
     SDL_UnlockMutex(lock);
+    profile_enter(slot);
     return result;
 }
 

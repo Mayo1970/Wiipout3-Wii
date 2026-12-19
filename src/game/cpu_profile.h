@@ -5,6 +5,9 @@
 #include <stdbool.h>
 #include <string.h>
 #include <time.h>
+#ifdef WIIPOUT3_PROFILE
+#include "../wii/profile.h"
+#endif
 
 /* Active service elapsed time, not CPU utilization. Only G's machine thread
  * changes this state. Raster helpers are included in their caller's elapsed
@@ -30,9 +33,25 @@ static inline uint64_t ship_cpu_now(void)
     return (uint64_t)time.tv_sec * UINT64_C(1000000000) + (uint64_t)time.tv_nsec;
 }
 
+#ifdef WIIPOUT3_PROFILE
+static inline ProfileSlot ship_cpu_slot(ShipCpuPhase phase)
+{
+    switch (phase) {
+    case SHIP_CPU_GRAPHICS: return PROFILE_DRAW;
+    case SHIP_CPU_RASTER: return PROFILE_GP0;
+    case SHIP_CPU_AUDIO: return PROFILE_SPU;
+    case SHIP_CPU_REPLY: return PROFILE_REPLY;
+    default: return PROFILE_GAME;
+    }
+}
+#endif
+
 static inline ShipCpuPhase ship_cpu_enter(ShipCpuPhase phase)
 {
     const ShipCpuPhase previous = ship_cpu_profile.phase;
+#ifdef WIIPOUT3_PROFILE
+    profile_enter(ship_cpu_slot(phase));
+#endif
     if (ship_cpu_profile.enabled && phase != previous) {
         const uint64_t now = ship_cpu_now();
         ship_cpu_profile.ns[previous] += now - ship_cpu_profile.last;
@@ -46,6 +65,9 @@ static inline void ship_cpu_begin(bool enabled)
 {
     ship_cpu_profile.enabled = enabled;
     ship_cpu_profile.phase = SHIP_CPU_REPLY;
+#ifdef WIIPOUT3_PROFILE
+    profile_enter(PROFILE_REPLY);
+#endif
     if (enabled) {
         memset(ship_cpu_profile.ns, 0, sizeof ship_cpu_profile.ns);
         ship_cpu_profile.last = ship_cpu_now();
@@ -73,6 +95,9 @@ static inline void ship_cpu_record(uint64_t now, uint64_t elapsed)
 
 static inline void ship_cpu_finish(LinkCpuProfile *out)
 {
+#ifdef WIIPOUT3_PROFILE
+    profile_enter(PROFILE_LINK);
+#endif
     if (!ship_cpu_profile.enabled) return;
     ship_cpu_profile.ns[ship_cpu_profile.phase] += ship_cpu_now() - ship_cpu_profile.last;
     uint32_t values[SHIP_CPU_PHASES];

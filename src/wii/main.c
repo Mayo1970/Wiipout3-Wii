@@ -13,6 +13,7 @@
 #include "host.h"
 #include "input.h"
 #include "mem_report.h"
+#include "profile.h"
 #include "saves.h"
 #include "shots.h"
 #include "video.h"
@@ -173,6 +174,14 @@ static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
     pace_due += microsecs_to_ticks((uint64_t)frames * 1000000 / AUDIO_RATE);
 }
 
+/* A vsync wait is idle time for the profiler; the caller's slot comes back after it. */
+static void vsync_idle(void)
+{
+    const ProfileSlot slot = profile_enter(PROFILE_IDLE);
+    VIDEO_WaitVSync();
+    profile_enter(slot);
+}
+
 /* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
  * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
 static void host_frame_wait(void *ctx)
@@ -182,9 +191,9 @@ static void host_frame_wait(void *ctx)
     const uint64_t now = gettime();
     if (now > pace_due + microsecs_to_ticks(LATE_US)) pace_due = now;
     if (now >= pace_due) return;
-    VIDEO_WaitVSync();
+    vsync_idle();
     if (video_is_60hz()) {
-        while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) VIDEO_WaitVSync();
+        while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) vsync_idle();
     } else {
         // 50 Hz vsyncs run a little faster than G's fields; this lead must not hide a later delay.
         const uint64_t limit = gettime() + microsecs_to_ticks(FIELD_US);
@@ -192,7 +201,12 @@ static void host_frame_wait(void *ctx)
     }
 }
 
-#ifndef WIIPOUT3_SHOTS
+/* Profiles and shots need every field's picture, late or not. */
+#if !defined(WIIPOUT3_SHOTS) && !defined(WIIPOUT3_PROFILE)
+#define SKIP_LATE_PICTURES
+#endif
+
+#ifdef SKIP_LATE_PICTURES
 /* Whether the last picture was a movie's. A movie averages half a field of work, so it always catches up
  * and keeps its pictures through the field that the vsync wait can cost. */
 static bool movie;
@@ -228,12 +242,16 @@ static void load_shots(const char *root)
 static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
-#ifndef WIIPOUT3_SHOTS
+#ifdef SKIP_LATE_PICTURES
     movie = frame->rgb24;
     // Without the vsync wait, the other XFB can still be on screen.
     if (video_flip_pending()) return;
+#elif defined(WIIPOUT3_PROFILE)
+    while (video_flip_pending()) vsync_idle();
 #endif
+    const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
     video_present(frame, rgb);
+    profile_enter(slot);
 #ifdef WIIPOUT3_SHOTS
     const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
     if (!shot) return;
@@ -320,7 +338,7 @@ int main(void)
     }
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
                                    host_memory, host_present, host_input, host_sound,
-#ifndef WIIPOUT3_SHOTS
+#ifdef SKIP_LATE_PICTURES
                                    host_skip_picture,
 #endif
                                    .options = demo ? NULL : saves_options(),

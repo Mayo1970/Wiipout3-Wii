@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../../include/wipe/gpu.h"
+#include "profile.h"
 
 enum {
     EFB_W = 640,
@@ -176,7 +177,9 @@ static void *take(size_t bytes)
 /* Waits for the GPU, after which buffers it read may be rewritten. */
 static void drain(void)
 {
+    const ProfileSlot slot = profile_enter(PROFILE_GX_WAIT);
     GX_DrawDone();
+    profile_enter(slot);
     pending = false;
     staging_busy = false;
 }
@@ -343,6 +346,7 @@ static inline void vertex(float x, float y, uint8_t r, uint8_t g, uint8_t b, flo
 /* RAM VRAM to RGBA8 tiles, r.w x r.h texels. */
 static void to_texture(uint8_t *out, Rect r)
 {
+    const ProfileSlot slot = profile_enter(PROFILE_GX_COPY);
     const int tiles = (r.w + 3) >> 2;
     for (int y = 0; y < r.h; y++) {
         const int line = (r.y + y) * VRAM_W + r.x;
@@ -364,6 +368,7 @@ static void to_texture(uint8_t *out, Rect r)
     }
     DCFlushRange(out, (size_t)tiles * ((r.h + 3) >> 2) * 64);
     GX_InvalidateTexAll();
+    profile_enter(slot);
 }
 
 static void draw_texture(void *data, Rect r)
@@ -408,6 +413,7 @@ static void load_win(void)
 /* An EFB copy (RGBA8 tiles of r) to RAM. A pixel whose colour did not change keeps its mask bit. */
 static void store_back(const uint8_t *in, Rect r)
 {
+    const ProfileSlot slot = profile_enter(PROFILE_GX_COPY);
     const int tiles = r.w >> 2;
     const bool true_colour = colour_mode == COLOUR_TRUE;
     for (int y = 0; y < r.h; y++) {
@@ -424,6 +430,7 @@ static void store_back(const uint8_t *in, Rect r)
             }
         }
     }
+    profile_enter(slot);
 }
 
 /* r must not wrap. Copying all of win also keeps the copy for reloading the EFB. */
@@ -498,6 +505,7 @@ static void build_page(PageTex *t, int depth, int px, int py, int variant, const
 {
     const int uk = s->u_keep, us = s->u_set, vk = s->v_keep, vs = s->v_set;
     const bool plain = uk == 0xFF && !us && vk == 0xFF && !vs;
+    const ProfileSlot slot = profile_enter(PROFILE_GX_TEXTURE);
     uint8_t *out = t->data;
     t->opaque = t->stp = false;
     if (depth == 0) {
@@ -552,6 +560,7 @@ static void build_page(PageTex *t, int depth, int px, int py, int variant, const
                     }
                 }
     }
+    profile_enter(slot);
 }
 
 static const size_t page_bytes[3] = {256 * 256 / 2, 256 * 256, 256 * 256 * 2};
@@ -612,6 +621,7 @@ static void load_tlut(int x, int y, int entries, bool semi)
     tlut_at += bytes;
     const uint16_t *row = vram + y * VRAM_W;
     tlut_opaque = tlut_stp = false;
+    const ProfileSlot slot = profile_enter(PROFILE_GX_TEXTURE);
     for (int i = 0; i < entries; i++) {
         const unsigned p = row[(x + i) & (VRAM_W - 1)];
         out[i] = to_rgb5a3(p, semi);
@@ -620,6 +630,7 @@ static void load_tlut(int x, int y, int entries, bool semi)
             else tlut_opaque = true;
         }
     }
+    profile_enter(slot);
     DCFlushRange(out, bytes);
     GXTlutObj tlut;
     GX_InitTlutObj(&tlut, out, GX_TL_RGB5A3, entries);
@@ -670,6 +681,7 @@ static bool bind(const GxStyle *s, bool *opaque, bool *stp)
 /* Vertices move half a pixel: the PS1 samples whole coordinates, GX samples pixel centres. */
 static void emit(const GxVertex *v, int count, u8 primitive)
 {
+    profile_prim();
     GX_Begin(primitive, GX_VTXFMT1, count);
     for (int i = 0; i < count; i++)
         vertex(v[i].x - win.x + 0.5f, v[i].y - win.y + 0.5f, v[i].r, v[i].g, v[i].b,

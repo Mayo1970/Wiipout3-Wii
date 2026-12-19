@@ -1,0 +1,29 @@
+/* Frame time profiler for the Wii build (WII_PROFILE=1). Each field's time is
+ * split into exclusive slots, and profile_field prints one line per race field. */
+#ifndef SHIP_WII_PROFILE_H
+#define SHIP_WII_PROFILE_H
+
+#include "../../include/wipe/link.h"
+
+typedef enum {
+    PROFILE_GAME, PROFILE_DRAW, PROFILE_GP0, PROFILE_GX_TEXTURE, PROFILE_GX_COPY, PROFILE_GX_WAIT,
+    PROFILE_PRESENT, PROFILE_PICTURE, PROFILE_LINK, PROFILE_SPU, PROFILE_MUSIC_READ, PROFILE_SOUND_OUT,
+    PROFILE_REPLY, PROFILE_HOST, PROFILE_IDLE, PROFILE_SLOTS,
+} ProfileSlot;
+
+#ifdef WIIPOUT3_PROFILE
+/* Charges the time since the last change to the old slot; returns that slot. */
+ProfileSlot profile_enter(ProfileSlot slot);
+void profile_prim(void);
+void profile_field(const LinkFrame *frame);
+void profile_worker_begin(void);
+void profile_worker_end(void);
+#else
+static inline ProfileSlot profile_enter(ProfileSlot slot) { return slot; }
+static inline void profile_prim(void) {}
+static inline void profile_field(const LinkFrame *frame) { (void)frame; }
+static inline void profile_worker_begin(void) {}
+static inline void profile_worker_end(void) {}
+#endif
+
+#endif
