@@ -16,7 +16,7 @@ enum {
     RING = 8192,              /* frames; a multiple of BLOCK */
     MARGIN = 3 * BLOCK,       /* blocks ASND may still hold behind the reader */
     MAX_QUEUE = RING - MARGIN,
-    TARGET = 2048,            /* queued frames to hold; playback starts here */
+    TARGET = 3072,            /* queued frames to hold; playback starts here */
     REPORT_SUBMITS = 500,
 };
 

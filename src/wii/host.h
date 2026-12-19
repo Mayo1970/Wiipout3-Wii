@@ -28,6 +28,8 @@ typedef struct {
     void (*input)(void *ctx, const LinkFrame *last, LinkAsk *ask);
     /* Optional. Each reply's SPU mix: native s16 stereo at 44.1 kHz, `frames` frames, maybe 0. */
     void (*sound)(void *ctx, const int16_t *pcm, uint32_t frames);
+    /* Optional. True to run the next field without its picture; present is not called for it then. */
+    bool (*skip_picture)(void *ctx);
 } HostPlatform;
 
 /* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;

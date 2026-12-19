@@ -159,7 +159,7 @@ static bool host_exit_requested(void *ctx)
     return exit_requested();
 }
 
-enum { AUDIO_RATE = 44100, LATE_US = 100000, HALF_FIELD_US = 8333 };
+enum { AUDIO_RATE = 44100, LATE_US = 50000, HALF_FIELD_US = 8333, FIELD_US = 20000, DROP_US = 4000, MAX_DROPS = 3 };
 
 /* G's due time in ticks: each reply's SPU duration is added as it arrives. */
 static uint64_t pace_due;
@@ -171,16 +171,35 @@ static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
     pace_due += microsecs_to_ticks((uint64_t)frames * 1000000 / AUDIO_RATE);
 }
 
-/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap. */
+/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
+ * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
 static void host_frame_wait(void *ctx)
 {
     (void)ctx;
+    const uint64_t now = gettime();
+    if (now > pace_due + microsecs_to_ticks(LATE_US)) pace_due = now;
+    if (now >= pace_due) return;
     VIDEO_WaitVSync();
-    if (gettime() > pace_due + microsecs_to_ticks(LATE_US)) pace_due = gettime();
     if (video_is_60hz()) {
         while (pace_due > gettime() + microsecs_to_ticks(HALF_FIELD_US)) VIDEO_WaitVSync();
+    } else {
+        // 50 Hz vsyncs run a little faster than G's fields; this lead must not hide a later delay.
+        const uint64_t limit = gettime() + microsecs_to_ticks(FIELD_US);
+        if (pace_due > limit) pace_due = limit;
     }
 }
+
+#ifndef WIIPOUT3_SHOTS
+/* A late field drops its picture, not its sound. */
+static bool host_skip_picture(void *ctx)
+{
+    (void)ctx;
+    static int drops;
+    const bool skip = gettime() > pace_due + microsecs_to_ticks(DROP_US) && drops < MAX_DROPS;
+    drops = skip ? drops + 1 : 0;
+    return skip;
+}
+#endif
 
 #ifdef WIIPOUT3_SHOTS
 enum { SHOT_HOLD_FIELDS = 600 };
@@ -202,6 +221,10 @@ static void load_shots(const char *root)
 static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
+#ifndef WIIPOUT3_SHOTS
+    // Without the vsync wait, the other XFB can still be on screen.
+    if (video_flip_pending()) return;
+#endif
     video_present(frame, rgb);
 #ifdef WIIPOUT3_SHOTS
     const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
@@ -276,7 +299,11 @@ int main(void)
     load_shots(root);
 #endif
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
-                                   host_memory, host_present, host_input, host_sound};
+                                   host_memory, host_present, host_input, host_sound,
+#ifndef WIIPOUT3_SHOTS
+                                   host_skip_picture,
+#endif
+    };
     if (!video_start_gx()) {
         printf("Wiipout3: GX setup failed. Press HOME to exit.\n");
         wait_for_exit();

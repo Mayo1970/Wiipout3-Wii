@@ -44,6 +44,21 @@ The race differences are the edge, texel and dither differences listed in [GX_GP
 
 The checks cover each button, stick and tilt of the four layouts, the pause menu, and an extension swap with a button held. The logs are in `build/input-smoke/`.
 
+## Sound (WP3-20)
+
+Each 500 fields, the log has one line: `WIIPOUT3: audio queue MIN-MAX frames, U underruns, C clipped, P Hz, music M starved`. An underrun is a gap in the sound. Dolphin writes the sound to a WAV file with `-C Dolphin.DSP.DumpAudio=True`.
+
+Results in Dolphin:
+
+| Run | Underruns in the race | Music |
+|---|---|---|
+| race1.dmo, PAL 576i and NTSC 480i | 0 | Disc track 8, at the right speed from start to end |
+| Live race with a GameCube pad | 1, in its first seconds | The same track, in stereo |
+
+Loading stalls and the intro movie still give gaps. A recording plays in mono, because the game starts in mono and a replay keeps that. Live play starts in stereo.
+
+The race needs up to 25 ms per field, and a PAL field is 20 ms. A late field drops its picture, not its sound, until WP3-30 makes the game faster.
+
 ## Mesa version
 
 The Dolphin image pins `mesa-vulkan-drivers` to 24.0.5. With Mesa 25.2.8, lavapipe reached about 260,000 memory maps of 4 KB at race1's G frame 1263. That is the kernel's `vm.max_map_count`, so the next `mmap` failed and Dolphin crashed. With 24.0.5 the replay stays near 1,600 maps.

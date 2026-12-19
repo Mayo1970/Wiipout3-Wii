@@ -63,3 +63,7 @@ The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fi
 ## Earlier run with `game` in MEM1 (rejected)
 
 With `game` in MEM1, MEM1 free fell to 52 KB at the menu. The rule kept `game` in MEM2.
+
+## WP3-20 run
+
+With sound and music, race1.dmo has a MEM1 peak low of 3424 KB on PAL 576i and 3664 KB on NTSC 480i. MEM2 free is 21055 KB. The FLAC decoder takes about 100 KB of the MEM1 heap.
