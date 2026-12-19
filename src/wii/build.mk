@@ -55,7 +55,7 @@ $(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/
 $(BUILD)/wii/audio_out.o: src/wii/audio_out.c src/wii/audio_out.h src/wii/music_stream.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/link_pipe.o \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/link_pipe.o \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
@@ -68,12 +68,14 @@ endif
 # The G-only replay for the endian check: the host core on pthreads, with G's
 # objects. Build with WII_HOST=1 and SDL_CFLAGS=-Isrc/wii/shim.
 REPLAY_LIBS ?= -lm -pthread
-REPLAY_HOST_OBJS := $(BUILD)/wii/host.o $(BUILD)/wii/shots.o $(BUILD)/wii/posix_main.o
+REPLAY_HOST_OBJS := $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/shots.o $(BUILD)/wii/posix_main.o
 $(BUILD)/wii/posix_main.o: src/wii/posix_main.c src/wii/host.h src/wii/shots.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 $(BUILD)/wii/shots.o: src/wii/shots.c src/wii/shots.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
-$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/movie_sound.o: src/wii/movie_sound.c src/wii/movie_sound.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/wii/movie_sound.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 .PHONY: wiipout3-replay

@@ -1370,12 +1370,40 @@ void gpu_gp0(uint32_t word)
 }
 
 #ifndef SHIP_CLASSIC_RASTER
+/* Stores whole rows of a CPU-to-VRAM transfer without gpu_gp0's per-texel work; returns the words
+ * taken. The transfer's last word is always left to gpu_gp0, which ends it. */
+static int transfer_words(const uint32_t *words, int count)
+{
+    int used = 0;
+    while (used < count) {
+        const int x = (xfer_x + xfer_col) & (VRAM_W - 1);
+        int n = (xfer_w - xfer_col) / 2;
+        if (n > (VRAM_W - x) / 2) n = (VRAM_W - x) / 2;
+        if (n > count - used) n = count - used;
+        if (xfer_row == xfer_h - 1 && xfer_col + n * 2 >= xfer_w - 1) n--;
+        if (n <= 0) break;
+        uint16_t *out = &vram[vram_at(x, xfer_y + xfer_row)];
+        for (int i = 0; i < n; i++) {
+            const uint32_t word = words[used + i];
+            out[i * 2] = (uint16_t)word;
+            out[i * 2 + 1] = (uint16_t)(word >> 16);
+        }
+        used += n;
+        xfer_col += n * 2;
+        if (xfer_col == xfer_w) { xfer_col = 0; xfer_row++; }
+    }
+    return used;
+}
+
 void gpu_gp0_list(const uint32_t *words, int count)
 {
     if (!count) return;
     if (gpu_list_profile) gpu_list_profile(true);
     batching = gpu_parallel_rows != NULL;
-    for (int i = 0; i < count; ++i) gpu_gp0(words[i]);
+    for (int i = 0; i < count;) {
+        if (xfer_in && colour_mode != COLOUR_TRUE) i += transfer_words(words + i, count - i);
+        if (i < count) gpu_gp0(words[i++]);
+    }
     flush_draws();
     batching = false;
     if (gpu_list_profile) gpu_list_profile(false);
@@ -1643,8 +1671,14 @@ static void compose_rows(const void *data, int y, int end)
             /* Packed triples, wrapping at the end of the VRAM row. */
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
             /* The triples are PS1 little-endian bytes across host-order halfwords. */
-            for (size_t i = 0, at = (size_t)left * 2; i < (size_t)vram_w * 3; i++, at = (at + 1) % (VRAM_W * 2))
-                out[i] = (uint8_t)(vram[line + (int)(at >> 1)] >> (at & 1) * 8);
+            const size_t bytes = (size_t)vram_w * 3;
+            size_t i = 0, at = (size_t)left;
+            for (; i + 1 < bytes; i += 2, at = (at + 1) & (VRAM_W - 1)) {
+                const uint16_t v = vram[line + (int)at];
+                out[i] = (uint8_t)v;
+                out[i + 1] = (uint8_t)(v >> 8);
+            }
+            if (i < bytes) out[i] = (uint8_t)vram[line + (int)at];
 #else
             copy_ring(out, (const uint8_t *)&vram[line], VRAM_W * 2, (size_t)left * 2, (size_t)vram_w * 3);
 #endif

@@ -1,6 +1,7 @@
 /* The host core shared by the Wii and the POSIX replay tool. The solo-G
  * replay follows src/main.c for one G: no E, dev, recording or presentation. */
 #include "host.h"
+#include "movie_sound.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -94,7 +95,7 @@ static bool discard(Session *s, size_t bytes)
 }
 
 /* Reads one reply in the order main.c's receive does. The picture, scene and
- * menu parts are discarded; the SPU mix goes to the sound callback when set. */
+ * menu parts are discarded; the SPU mix and movie sound go to the sound callback when set. */
 static const char *receive_reply(Session *s, LinkFrame *frame)
 {
     const char *io_error = "the machine went away";
@@ -105,16 +106,20 @@ static const char *receive_reply(Session *s, LinkFrame *frame)
         const size_t bytes = (size_t)frame->width * frame->height * 3;
         if (s->picture ? !io(s, s->picture, bytes, false) : !discard(s, bytes)) return io_error;
     }
-    static int16_t spu_pcm[LINK_MAX_AUDIO * 2];
+    static int16_t spu_pcm[LINK_MAX_AUDIO * 2], xa_pcm[LINK_MAX_AUDIO * 2];
     const uint32_t audio[3] = {frame->spu_frames, frame->cd_frames, frame->xa_frames};
     for (unsigned n = 0; n < 3; n++) {
         if (audio[n] > LINK_MAX_AUDIO) return "bad sound";
-        if (n == 0 && s->platform->sound) {
-            if (audio[0] && !io(s, spu_pcm, (size_t)audio[0] * 4, false)) return "bad sound";
-            s->platform->sound(s->platform->ctx, spu_pcm, audio[0]);
+        if (n != 1 && s->platform->sound) {
+            if (audio[n] && !io(s, n ? xa_pcm : spu_pcm, (size_t)audio[n] * 4, false)) return "bad sound";
         } else if (!discard(s, (size_t)audio[n] * 4)) {
             return "bad sound";
         }
+    }
+    if (s->platform->sound) {
+        movie_sound_put(xa_pcm, frame->xa_frames, frame->xa_serial);
+        movie_sound_mix(spu_pcm, frame->spu_frames, frame->xa_rate);
+        s->platform->sound(s->platform->ctx, spu_pcm, frame->spu_frames);
     }
     if (frame->semantic_bytes > LINK_MAX_SEMANTIC || !discard(s, frame->semantic_bytes)) return "bad semantic";
     if (frame->spu_writes > LINK_MAX_SPU_WRITES ||

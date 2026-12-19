@@ -159,7 +159,7 @@ static bool host_exit_requested(void *ctx)
     return exit_requested();
 }
 
-enum { AUDIO_RATE = 44100, LATE_US = 50000, HALF_FIELD_US = 8333, FIELD_US = 20000, DROP_US = 4000, MAX_DROPS = 3 };
+enum { AUDIO_RATE = 44100, LATE_US = 50000, HALF_FIELD_US = 8333, FIELD_US = 20000, DROP_US = 4000, MOVIE_DROP_US = 25000, MAX_DROPS = 3 };
 
 /* G's due time in ticks: each reply's SPU duration is added as it arrives. */
 static uint64_t pace_due;
@@ -190,12 +190,16 @@ static void host_frame_wait(void *ctx)
 }
 
 #ifndef WIIPOUT3_SHOTS
+/* Whether the last picture was a movie's. A movie averages half a field of work, so it always catches up
+ * and keeps its pictures through the field that the vsync wait can cost. */
+static bool movie;
+
 /* A late field drops its picture, not its sound. */
 static bool host_skip_picture(void *ctx)
 {
     (void)ctx;
     static int drops;
-    const bool skip = gettime() > pace_due + microsecs_to_ticks(DROP_US) && drops < MAX_DROPS;
+    const bool skip = gettime() > pace_due + microsecs_to_ticks(movie ? MOVIE_DROP_US : DROP_US) && drops < MAX_DROPS;
     drops = skip ? drops + 1 : 0;
     return skip;
 }
@@ -222,6 +226,7 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
 #ifndef WIIPOUT3_SHOTS
+    movie = frame->rgb24;
     // Without the vsync wait, the other XFB can still be on screen.
     if (video_flip_pending()) return;
 #endif

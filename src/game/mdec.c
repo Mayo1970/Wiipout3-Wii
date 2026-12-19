@@ -2,7 +2,6 @@
  * using the tables the game uploads. The game handles Huffman decoding. */
 
 #include "mdec.h"
-#include "asset.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -22,7 +21,8 @@ static const uint8_t ZIGZAG[64] = {
 
 /* Uploaded by the game with MDEC commands 2 and 3. */
 static uint8_t quant_luma[64], quant_chroma[64];
-static int16_t scale[64];
+static int32_t eighths[64];     /* the cosine matrix in eighths, as the IDCT uses it */
+static bool mirrored;           /* its rows mirror: even ones equal, odd ones negated */
 
 /* Decoded pixels, waiting for the DMA out. */
 #define MDEC_FIFO (1u << 20)
@@ -39,13 +39,38 @@ typedef struct {
     size_t          len, at;
 } Bits;
 
-static void idct_pass(const int32_t *src, int32_t *dst)
+/* One pass of the transform. Bit y of `lines` and bit z of `terms` mark where src[y + z * 8] can be
+ * nonzero: movie blocks are sparse, and a zero line gives a zero row. */
+static void idct_pass(const int32_t *src, int32_t *dst, unsigned lines, unsigned terms)
+{
+    for (int y = 0; y < 8; y++, dst += 8) {
+        if (!(lines >> y & 1)) {
+            memset(dst, 0, 8 * sizeof *dst);
+            continue;
+        }
+        /* Even and odd terms apart: they mirror and negate across the row's middle. */
+        int32_t sum[2][4] = {{0x0FFF, 0x0FFF, 0x0FFF, 0x0FFF}, {0}};
+        for (unsigned z = 0, left = terms; left; z++, left >>= 1) {
+            const int32_t v = src[y + z * 8];
+            if (!(left & 1) || !v) continue;
+            const int32_t *m = &eighths[z * 8];
+            int32_t *s = sum[z & 1];
+            s[0] += v * m[0]; s[1] += v * m[1]; s[2] += v * m[2]; s[3] += v * m[3];
+        }
+        for (int x = 0; x < 4; x++) {
+            dst[x]     = (sum[0][x] + sum[1][x]) / 0x2000;
+            dst[7 - x] = (sum[0][x] - sum[1][x]) / 0x2000;
+        }
+    }
+}
+
+/* The same pass for a matrix without that symmetry. */
+static void idct_pass_any(const int32_t *src, int32_t *dst)
 {
     for (int x = 0; x < 8; x++)
         for (int y = 0; y < 8; y++) {
             int32_t sum = 0;
-            for (int z = 0; z < 8; z++)
-                sum += src[y + z * 8] * ((int32_t)scale[x + z * 8] / 8);
+            for (int z = 0; z < 8; z++) sum += src[y + z * 8] * eighths[x + z * 8];
             dst[x + y * 8] = (sum + 0x0FFF) / 0x2000;
         }
 }
@@ -62,27 +87,35 @@ static bool decode_block(Bits *b, const uint8_t *qt, int32_t *out)
     blk[0] = value * (int32_t)qt[0];
 
     int k = 0;
+    unsigned columns = 1, rows = 1;     /* which hold a coefficient */
     while (b->at < b->len) {
         uint16_t rl = b->code[b->at++];
         if (rl == 0xFE00) break;
         k += (rl >> 10) + 1;
         if (k > 63) break;
         value = (int32_t)((rl & 0x3FFu) ^ 0x200u) - 0x200;
-        blk[ZIGZAG[k]] = qscale == 0 ? value * 2
-                                     : (value * (int32_t)qt[k] * qscale + 4) >> 3;
+        const unsigned at = ZIGZAG[k];
+        columns |= 1u << (at & 7);
+        rows |= 1u << (at >> 3);
+        blk[at] = qscale == 0 ? value * 2
+                              : (value * (int32_t)qt[k] * qscale + 4) >> 3;
     }
 
     /* Separable IDCT; the scale table is in eighths, the accumulator /0x2000. */
     int32_t tmp[64];
-    idct_pass(blk, tmp);
-    idct_pass(tmp, blk);
-    memcpy(out, blk, sizeof blk);
+    if (mirrored) {
+        idct_pass(blk, tmp, columns, rows);
+        idct_pass(tmp, out, 0xFF, columns);
+    } else {
+        idct_pass_any(blk, tmp);
+        idct_pass_any(tmp, out);
+    }
     return true;
 }
 
 /* ---- one macroblock ---------------------------------------------------- */
 
-static uint8_t clamp8(int32_t v) { return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v; }
+static inline uint8_t clamp8(int32_t v) { return (uint32_t)v <= 255 ? (uint8_t)v : v < 0 ? 0 : 255; }
 
 static void emit(const uint8_t *px, size_t n)
 {
@@ -101,26 +134,30 @@ static void decode_macroblock(Bits *b, int depth, bool stp)
     for (int i = 0; i < 4; i++)
         if (!decode_block(b, quant_luma, y[i])) return;
 
+    int32_t add_red[64], add_green[64], add_blue[64];
+    for (int i = 0; i < 64; i++) {
+        add_red[i]   = 128 + ((91881 * cr[i]) >> 16);
+        add_green[i] = 128 - ((22554 * cb[i] + 46802 * cr[i]) >> 16);
+        add_blue[i]  = 128 + ((116130 * cb[i]) >> 16);
+    }
+
     uint8_t out[16 * 16 * 3];
     size_t at = 0;
     for (int py = 0; py < 16; py++) {
-        for (int px = 0; px < 16; px++) {
-            int32_t c = cb[(py / 2) * 8 + (px / 2)];
-            int32_t r = cr[(py / 2) * 8 + (px / 2)];
-            int32_t l = y[(py >= 8 ? 2 : 0) + (px >= 8 ? 1 : 0)][(py & 7) * 8 + (px & 7)] + 128;
-
-            int32_t red   = l + ((91881 * r) >> 16);
-            int32_t green = l - ((22554 * c + 46802 * r) >> 16);
-            int32_t blue  = l + ((116130 * c) >> 16);
-            uint8_t R = clamp8(red), G = clamp8(green), B = clamp8(blue);
-
-            if (depth == 3) {                 /* 15-bit, five bits a channel */
-                uint16_t p = (uint16_t)((R >> 3) | ((G >> 3) << 5) | ((B >> 3) << 10));
-                if (stp) p |= 0x8000;
-                out[at++] = (uint8_t)(p & 0xFF);
-                out[at++] = (uint8_t)(p >> 8);
-            } else {
-                out[at++] = R; out[at++] = G; out[at++] = B;
+        for (int px = 0; px < 16; px += 2) {
+            const int32_t *luma = &y[(py >> 3) * 2 + (px >> 3)][(py & 7) * 8 + (px & 7)];
+            const int chroma = (py >> 1) * 8 + (px >> 1);
+            const int32_t red = add_red[chroma], green = add_green[chroma], blue = add_blue[chroma];
+            for (int i = 0; i < 2; i++) {
+                const uint8_t R = clamp8(luma[i] + red), G = clamp8(luma[i] + green), B = clamp8(luma[i] + blue);
+                if (depth == 3) {             /* 15-bit, five bits a channel */
+                    uint16_t p = (uint16_t)((R >> 3) | ((G >> 3) << 5) | ((B >> 3) << 10));
+                    if (stp) p |= 0x8000;
+                    out[at++] = (uint8_t)(p & 0xFF);
+                    out[at++] = (uint8_t)(p >> 8);
+                } else {
+                    out[at++] = R; out[at++] = G; out[at++] = B;
+                }
             }
         }
     }
@@ -149,7 +186,10 @@ void ship_mdec_in(uint32_t cmd, const uint16_t *param, uint32_t halfwords)
         break;
 
     case 3:     /* set the inverse-DCT cosine matrix */
-        for (int i = 0; i < 64; i++) scale[i] = (int16_t)param[i];
+        for (int i = 0; i < 64; i++) eighths[i] = (int16_t)param[i] / 8;
+        mirrored = true;
+        for (int i = 0; i < 64; i++)
+            if (eighths[i ^ 7] != (i & 8 ? -eighths[i] : eighths[i])) mirrored = false;
         break;
 
     case 1: {   /* decode macroblocks */
@@ -169,14 +209,11 @@ void ship_mdec_in(uint32_t cmd, const uint16_t *param, uint32_t halfwords)
 void ship_mdec_out(uint32_t *dst, uint32_t words)
 {
     size_t want = (size_t)words * 4;
-    for (size_t i = 0; i < want; i += 4) {
-        uint32_t w = 0;
-        for (int b = 0; b < 4; b++) {
-            size_t at = fifo_read + i + (size_t)b;
-            w |= (uint32_t)(at < fifo_len ? fifo[at] : 0) << (b * 8);
-        }
-        ship_asset_put32(dst + i / 4, w); /* PS1 memory for LoadImage */
-    }
+    size_t left = fifo_read < fifo_len ? fifo_len - fifo_read : 0;
+    size_t have = want < left ? want : left;
+    /* The FIFO's bytes are PS1 memory order already, which LoadImage reads. */
+    if (have) memcpy(dst, fifo + fifo_read, have);
+    memset((uint8_t *)dst + have, 0, want - have);
     fifo_read += want;
 }
 
