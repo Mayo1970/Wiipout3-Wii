@@ -38,6 +38,8 @@ Result for WP3-17, with the GX path:
 
 The race differences are the edge, texel and dither differences listed in [GX_GPU.md](GX_GPU.md). No polygon is missing or misplaced.
 
+Open point since WP3-20: the last shot (frame 3600) fails with 14.77% of its pixels off. The Wii shows the picture before it, 0.04 s earlier in the race. The drawing is correct and the other ten shots pass with the numbers above. The cause is not known yet.
+
 ## Input check
 
 `sh tools/input_smoke.sh` builds with `WII_INPUT_LOG=1`, which logs each pad word and analog value that G gets. It drives Dolphin's pipe controllers through the menus and into a race. It runs twice: with the Wii Remote as Player 1 and the GameCube pad as Player 2, then the other way around. `SMOKE_ASSETS` and `DOLPHIN_IMAGE` work as above.
