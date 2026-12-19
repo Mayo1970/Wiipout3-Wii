@@ -1508,7 +1508,13 @@ int machine_g_main(int argc, char **argv, const MachineLink *link)
         skipped_display = reply.skipped_draw;
         /* Still here before this field's pad, DMA and VBlank callbacks. */
         rgb = NULL;
-        frame.picture = !ship_scene_on ? LINK_PICTURE_RGB :
+        frame.picture = !ship_scene_on ?
+#ifdef __wii__
+                        /* A late field runs without its picture, which costs a GX readback. */
+                        ask.scene_picture :
+#else
+                        LINK_PICTURE_RGB :
+#endif
                         reply.skipped_draw || ((reply.field.head.flags & SCENE_FIELD_CLASSIC) &&
                                                ask.scene_picture != LINK_PICTURE_RGB) ? LINK_PICTURE_NONE :
                         ship_scene_classic ? LINK_PICTURE_RGB : ask.scene_picture;

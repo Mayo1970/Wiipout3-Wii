@@ -93,8 +93,8 @@ static bool discard(Session *s, size_t bytes)
     return true;
 }
 
-/* Reads one reply in the order main.c's receive does. The picture, sound,
- * scene and menu parts are discarded: the host draws nothing. */
+/* Reads one reply in the order main.c's receive does. The picture, scene and
+ * menu parts are discarded; the SPU mix goes to the sound callback when set. */
 static const char *receive_reply(Session *s, LinkFrame *frame)
 {
     const char *io_error = "the machine went away";
@@ -105,9 +105,16 @@ static const char *receive_reply(Session *s, LinkFrame *frame)
         const size_t bytes = (size_t)frame->width * frame->height * 3;
         if (s->picture ? !io(s, s->picture, bytes, false) : !discard(s, bytes)) return io_error;
     }
+    static int16_t spu_pcm[LINK_MAX_AUDIO * 2];
     const uint32_t audio[3] = {frame->spu_frames, frame->cd_frames, frame->xa_frames};
     for (unsigned n = 0; n < 3; n++) {
-        if (audio[n] > LINK_MAX_AUDIO || !discard(s, (size_t)audio[n] * 4)) return "bad sound";
+        if (audio[n] > LINK_MAX_AUDIO) return "bad sound";
+        if (n == 0 && s->platform->sound) {
+            if (audio[0] && !io(s, spu_pcm, (size_t)audio[0] * 4, false)) return "bad sound";
+            s->platform->sound(s->platform->ctx, spu_pcm, audio[0]);
+        } else if (!discard(s, (size_t)audio[n] * 4)) {
+            return "bad sound";
+        }
     }
     if (frame->semantic_bytes > LINK_MAX_SEMANTIC || !discard(s, frame->semantic_bytes)) return "bad semantic";
     if (frame->spu_writes > LINK_MAX_SPU_WRITES ||
@@ -162,13 +169,22 @@ static void choose_input(Session *s, uint32_t *pad, LinkControllers *devices, ui
     }
 }
 
+/* Whether the next field may need its picture for a check; field() can advance race_k by one first. */
+static bool checkpoint_due(const Session *s)
+{
+    uint64_t hash;
+    return s->demo_checks && s->part == DEMO_RACE &&
+           (demo_check(s->demo, &s->cursor, s->race_k, &hash) || demo_check(s->demo, &s->cursor, s->race_k + 1, &hash));
+}
+
 /* One ask and its reply. A recording's ask carries its input and the start
  * words of its races; the picture is kept for the checkpoint hash. */
 static const char *exchange(Session *s)
 {
     const Demo *d = s->demo;
-    const bool present = s->platform->present != NULL;
-    LinkAsk ask = {.scene_picture = d || present ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
+    const bool skip = s->platform->skip_picture && !checkpoint_due(s) && s->platform->skip_picture(s->platform->ctx);
+    const bool present = s->platform->present != NULL && !skip;
+    LinkAsk ask = {.scene_picture = !skip && (d || present) ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
     LinkPhase phase = (LinkPhase)s->last.phase;
     if (phase == PHASE_RACE && s->part == DEMO_RACE && s->last.frame == s->line_frame) phase = PHASE_ELSEWHERE;
     s->sent_phase = phase;
@@ -188,6 +204,8 @@ static const char *exchange(Session *s)
         ask.scene_flags = s->demo_checks ? LINK_SCENE_RETAIN_PICTURE : 0;
         if (race_demo) ask.race_demo = s->entered ? LINK_RACE_BLIND : s->last.ok ? 0 : LINK_RACE_ENTER;
     }
+    /* Stereo until the player picks mono, as the desktop's default; G itself boots with retail's mono. */
+    if (!d) ask.original = (LinkOriginal){.present = 1u << LINK_ORIGINAL_MONO};
     if (!d && s->platform->input) s->platform->input(s->platform->ctx, &s->last, &ask);
     if (!io(s, &ask, sizeof ask, true)) return "the machine went away";
     if (race_demo && (ask.race_demo & LINK_RACE_ENTER)) {
@@ -357,7 +375,7 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     /* The Classic preset's colour mode, as the desktop passes it: recordings hash dithered pictures. */
     char dither[4];
     snprintf(dither, sizeof dither, "%d", (int)COLOUR_DITHER);
-    GameThread game = {.pipe = s.pipe, .argv = {"wiipout3", (char *)assets, dither, "g", "none", "off"}};
+    GameThread game = {.pipe = s.pipe, .argv = {"wiipout3", (char *)assets, dither, "g", "none", "on"}};
     if (!platform->spawn(platform->ctx, game_thread, &game)) {
         say(&s, "WIIPOUT3: G not started\n");
         link_pipe_destroy(s.pipe);

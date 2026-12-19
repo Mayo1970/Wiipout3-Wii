@@ -38,11 +38,28 @@ Result for WP3-17, with the GX path:
 
 The race differences are the edge, texel and dither differences listed in [GX_GPU.md](GX_GPU.md). No polygon is missing or misplaced.
 
+Open point since WP3-20: the last shot (frame 3600) fails with 14.77% of its pixels off. The Wii shows the picture before it, 0.04 s earlier in the race. The drawing is correct and the other ten shots pass with the numbers above. The cause is not known yet.
+
 ## Input check
 
 `sh tools/input_smoke.sh` builds with `WII_INPUT_LOG=1`, which logs each pad word and analog value that G gets. It drives Dolphin's pipe controllers through the menus and into a race. It runs twice: with the Wii Remote as Player 1 and the GameCube pad as Player 2, then the other way around. `SMOKE_ASSETS` and `DOLPHIN_IMAGE` work as above.
 
 The checks cover each button, stick and tilt of the four layouts, the pause menu, and an extension swap with a button held. The logs are in `build/input-smoke/`.
+
+## Sound (WP3-20)
+
+Each 500 fields, the log has one line: `WIIPOUT3: audio queue MIN-MAX frames, U underruns, C clipped, P Hz, music M starved`. An underrun is a gap in the sound. Dolphin writes the sound to a WAV file with `-C Dolphin.DSP.DumpAudio=True`.
+
+Results in Dolphin:
+
+| Run | Underruns in the race | Music |
+|---|---|---|
+| race1.dmo, PAL 576i and NTSC 480i | 0 | Disc track 8, at the right speed from start to end |
+| Live race with a GameCube pad | 1, in its first seconds | The same track, in stereo |
+
+Loading stalls and the intro movie still give gaps. A recording plays in mono, because the game starts in mono and a replay keeps that. Live play starts in stereo.
+
+The race needs up to 25 ms per field, and a PAL field is 20 ms. A late field drops its picture, not its sound, until WP3-30 makes the game faster.
 
 ## Mesa version
 

@@ -15,7 +15,7 @@ You must supply your own legally obtained copy of the game. Wiipout3 includes no
 - [ ] NTSC 480i/480p, PAL 576i and EuRGB60. 16:9 and 4:3.
 - [ ] Wii Remote (sideways), Wii Remote + Nunchuk, Classic Controller and GameCube controller.
 - [ ] Rumble on the Wii Remote and the GameCube controller.
-- [ ] Sound effects (PlayStation SPU) and the CD soundtrack.
+- [ ] Sound effects (PlayStation SPU) and the CD soundtrack. Code in place (WP3-20); not yet checked on hardware.
 - [ ] Memory card saves on SD or USB.
 - [ ] 60 FPS on hardware.
 

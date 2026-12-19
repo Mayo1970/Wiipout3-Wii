@@ -28,7 +28,9 @@ The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 
 | Race packets | `packets` (8), `src/game/game_race_loop.c` | 256 KiB (262144 B) | MEM2 | Bulk | Draw packet buffer. |
 | Output list packets | `packets` (1), `src/game/output_list_render.c` | 32 KiB (33020 B) | MEM2 | Bulk | Draw packet buffer. |
 | GX GPU pool | taken from the MEM2 arena at G's first GX draw, `src/wii/gpu_gx.c` | 12.00 MiB (12582912 B) | MEM2 | Bulk | EFB write-back copy and staging buffer (1.29 MiB each), TLUT ring, texture pages (WP3-16). |
-| Music buffers | none | 0 | reserved MEM2 | Bulk | `src/wii/music_stub.c` decodes nothing. WP3-20 reserves its decode buffers here. |
+| Music ring | `music_ring`, `src/wii/music_stream.c` | 512 KiB (524288 B) | MEM2 | Bulk | FLAC frames that the decoder worker fills and G reads (WP3-20). The 4 KiB decode block is in MEM1. |
+| Music worker stack | `worker_stack`, `src/wii/music_stream.c` | 128 KiB (131072 B) | MEM2 | Bulk | LWP decoder thread at priority 72; dr_flac's open keeps a 66 KB struct on it (WP3-20). |
+| Sound output ring | `ring`, `src/wii/audio_out.c` | 32 KiB (32768 B) | MEM1 | Hot | 8192 stereo frames, read by ASND in 1024-frame blocks (WP3-20). |
 | G thread stack | `memalign` in `spawn()`, `src/wii/main.c` | 256 KiB (262144 B) | MEM1 heap | Hot | Stack for G. Measured use: 26 KB. |
 | libogc main stack | `s_mainStack`, libogc | 128 KiB (131072 B) | MEM1 | Hot | Main thread stack. |
 | libogc exception stack | `s_excptStack`, libogc | 16 KiB (16384 B) | MEM1 | Hot | Exception handler stack. |
@@ -61,3 +63,7 @@ The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fi
 ## Earlier run with `game` in MEM1 (rejected)
 
 With `game` in MEM1, MEM1 free fell to 52 KB at the menu. The rule kept `game` in MEM2.
+
+## WP3-20 run
+
+With sound and music, race1.dmo has a MEM1 peak low of 3424 KB on PAL 576i and 3664 KB on NTSC 480i. MEM2 free is 21055 KB. The FLAC decoder takes about 100 KB of the MEM1 heap.

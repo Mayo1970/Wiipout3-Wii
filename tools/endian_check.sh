@@ -18,11 +18,11 @@ container() {
     mkdir -p "$OUT/le" "$OUT/be"
 
     # The Wii host core with the SDL shim: no SDL3 anywhere in this build.
-    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD="$OUT/le" MUSIC_CODECS=0 \
+    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD="$OUT/le" MUSIC_CODECS=1 MUSIC_SNDFILE=0 \
         SDL_CFLAGS=-Isrc/wii/shim SDL_LIBS= "$OUT/le/wiipout3-replay" > "$OUT/logs/le-build.log" 2>&1 \
         || { tail -n 20 "$OUT/logs/le-build.log"; exit 2; }
     # PowerPC has no lock-free 64-bit atomics; libatomic supplies them.
-    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD="$OUT/be" MUSIC_CODECS=0 \
+    make -j"$(nproc)" -C "$T" WII_HOST=1 BUILD="$OUT/be" MUSIC_CODECS=1 MUSIC_SNDFILE=0 \
         SDL_CFLAGS=-Isrc/wii/shim SDL_LIBS= CC=powerpc-linux-gnu-gcc AR=powerpc-linux-gnu-ar \
         REPLAY_LIBS="-lm -pthread -latomic" "$OUT/be/wiipout3-replay" > "$OUT/logs/be-build.log" 2>&1 \
         || { tail -n 20 "$OUT/logs/be-build.log"; exit 2; }
