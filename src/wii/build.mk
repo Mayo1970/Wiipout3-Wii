@@ -19,6 +19,9 @@ endif
 ifeq ($(WII_GX),1)
 WII_CC += -DWIIPOUT3_GX
 endif
+ifeq ($(WII_INPUT_LOG),1)
+WII_CC += -DWIIPOUT3_INPUT_LOG
+endif
 WII_LIBS := -L$(DEVKITPRO)/libogc/lib/wii -lwiiuse -lbte -lfat -logc -lm
 WII_ELF2DOL := $(DEVKITPRO)/tools/bin/elf2dol
 WII_DIST := dist/apps/wiipout3
@@ -34,7 +37,10 @@ $(BUILD)/wii:
 	mkdir -p $@
 
 ifeq ($(WII_HOST),1)
-$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/mem_report.h src/wii/shots.h src/wii/video.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_report.h src/wii/shots.h src/wii/video.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/wii/input.o: src/wii/input.c src/wii/input.h include/wipe/link.h include/wipe/pad.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h include/wipe/link.h | $(BUILD)/wii
@@ -46,7 +52,7 @@ $(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h include/wipe/gpu.h | $(
 $(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/link_pipe.o \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/link_pipe.o \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld

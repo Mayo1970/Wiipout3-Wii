@@ -24,6 +24,8 @@ typedef struct {
     void (*memory)(void *ctx, const char *phase);
     /* Optional. Shows each field; rgb is NULL unless the field carries a picture. */
     void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb);
+    /* Optional. Fills live input; not called during a replay. */
+    void (*input)(void *ctx, const LinkFrame *last, LinkAsk *ask);
 } HostPlatform;
 
 /* Runs G over `demo` (NULL: no input). Returns NULL at the end, else the reason;

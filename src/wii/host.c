@@ -188,6 +188,7 @@ static const char *exchange(Session *s)
         ask.scene_flags = s->demo_checks ? LINK_SCENE_RETAIN_PICTURE : 0;
         if (race_demo) ask.race_demo = s->entered ? LINK_RACE_BLIND : s->last.ok ? 0 : LINK_RACE_ENTER;
     }
+    if (!d && s->platform->input) s->platform->input(s->platform->ctx, &s->last, &ask);
     if (!io(s, &ask, sizeof ask, true)) return "the machine went away";
     if (race_demo && (ask.race_demo & LINK_RACE_ENTER)) {
         const LinkRaceSetup *setup = demo_race_setup(d);
@@ -241,10 +242,9 @@ static void change_part(Session *s)
     demo_enter(s->demo, &s->cursor, s->part);
 }
 
-static const char *field(Session *s)
+/* Progress lines and memory marks for a reply, shared by replays and live play. */
+static void report_progress(Session *s)
 {
-    const char *error = exchange(s);
-    if (error) return error;
     if (s->last.starts != s->starts) {
         say(s, "WIIPOUT3: race started at frame %u\n", s->last.frame);
         if (!s->starts) s->race_frame = s->last.frame;
@@ -255,7 +255,6 @@ static const char *field(Session *s)
         s->race_mark_reported = true;
         memory_mark(s, "race+1200");
     }
-    if (demo_race_setup(s->demo) && s->last.phase == PHASE_LINE) s->entered = true;
     if (!s->menu_reported && s->last.phase == PHASE_MENU) {
         say(s, "WIIPOUT3: menu at frame %u\n", s->last.frame);
         s->menu_reported = true;
@@ -265,6 +264,14 @@ static const char *field(Session *s)
         say(s, "WIIPOUT3: G frame %u\n", s->last.frame);
         s->next_report = s->last.frame + REPORT_FRAMES;
     }
+}
+
+static const char *field(Session *s)
+{
+    const char *error = exchange(s);
+    if (error) return error;
+    report_progress(s);
+    if (demo_race_setup(s->demo) && s->last.phase == PHASE_LINE) s->entered = true;
     if (s->part == DEMO_RACE) {
         if (s->race_k == 0) s->start_clock = s->last.race_clock;
         if (s->race_k == 1 && s->last.race_clock != s->start_clock) {
@@ -309,12 +316,14 @@ static const char *run_frames(Session *s)
     memory_mark(s, "start");
     for (;;) {
         if (s->platform->exit_requested(s->platform->ctx)) return NULL;
-        const char *error = s->demo ? field(s) : exchange(s);
-        if (error) return error;
-        if (!s->demo && s->last.frame >= s->next_report) {
-            say(s, "WIIPOUT3: G frame %u\n", s->last.frame);
-            s->next_report = s->last.frame + REPORT_FRAMES;
+        const char *error;
+        if (s->demo) {
+            error = field(s);
+        } else {
+            error = exchange(s);
+            if (!error) report_progress(s);
         }
+        if (error) return error;
         memory_mark(s, NULL);
         if (s->demo && demo_over(s->demo, &s->cursor)) return NULL;
         s->platform->frame_wait(s->platform->ctx);

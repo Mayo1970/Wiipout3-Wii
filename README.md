@@ -39,7 +39,7 @@ The upstream desktop, Android, Switch and web builds are described in [BUILDING.
 
 ## Wii controls
 
-The layout follows [Wiipout](https://github.com/Mayo1970/Wiipout). WipEout 3 has three actions that Wiipout does not have. Their buttons are decided in task WP3-18.
+The layout follows [Wiipout](https://github.com/Mayo1970/Wiipout). WipEout 3 has three actions that Wiipout does not have: Drop, Hyperthrust and Rear view. Their buttons are in the table below.
 
 | Action | Wiimote sideways | Wiimote + Nunchuk | Classic Controller | GameCube pad |
 | --- | --- | --- | --- | --- |
@@ -49,14 +49,16 @@ The layout follows [Wiipout](https://github.com/Mayo1970/Wiipout). WipEout 3 has
 | Left airbrake | Tilt left | Z | L or ZL | L |
 | Right airbrake | Tilt right | C | R or ZR | R |
 | Fire | 1 | B | Y (left) | B |
-| Change view | Minus | Minus | X (top) | Y |
-| Drop | to be decided | to be decided | to be decided | to be decided |
-| Hyperthrust | to be decided | to be decided | to be decided | to be decided |
-| Rear view | to be decided | to be decided | to be decided | to be decided |
+| Change view | Minus (tap) | Minus (tap) | X (top) | Y |
+| Drop | A | 2 | A | X |
+| Hyperthrust | B | 1 | Minus | Z |
+| Rear view | Hold Minus | Hold Minus | Right stick down | C-stick down |
 | Menu select | 2 | A | B (bottom) | A |
 | Menu back | 1 | B | Y (left) or A (right) | B or X |
 | Pause/start | Plus | Plus | Plus | Start |
 | Exit to Homebrew Channel | HOME | HOME | HOME | None |
+
+Player 2 uses Wii Remote 2 and GameCube port 2, with the same controls as Player 1.
 
 ## Credits
 

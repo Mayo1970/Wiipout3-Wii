@@ -4,13 +4,12 @@
 #include <fat.h>
 #include <gccore.h>
 #include <malloc.h>
-#include <ogc/pad.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <wiiuse/wpad.h>
 #include "host.h"
+#include "input.h"
 #include "mem_report.h"
 #include "shots.h"
 #include "video.h"
@@ -52,17 +51,16 @@ static void on_power(void)
 /* Scans input and handles power and reset. True when the user asks to leave. */
 static bool exit_requested(void)
 {
-    WPAD_ScanPads();
-    PAD_ScanPads();
+    input_scan();
     if (power_requested) SYS_ResetSystem(SYS_POWEROFF, 0, 0);
-    if (WPAD_ButtonsDown(0) & WPAD_BUTTON_HOME) return true;
-    if (PAD_ButtonsDown(0) & PAD_BUTTON_START) return true;
+    if (input_home_pressed()) return true;
     return reset_requested != 0;
 }
 
+/* The error screens also take GameCube START; a running game does not. */
 static void wait_for_exit(void)
 {
-    while (!exit_requested()) VIDEO_WaitVSync();
+    while (!exit_requested() && !input_start_pressed()) VIDEO_WaitVSync();
 }
 
 static const char *find_data_root(void)
@@ -193,6 +191,12 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 #endif
 }
 
+static void host_input(void *ctx, const LinkFrame *last, LinkAsk *ask)
+{
+    (void)ctx;
+    input_fill(last, ask);
+}
+
 static void host_report(void *ctx, const char *text)
 {
     (void)ctx;
@@ -228,8 +232,7 @@ int main(void)
     // The loader's lowmem MEM2 bounds override the linker's __Arena2Lo, so move the arena past the statics.
     if ((uint8_t *)SYS_GetArena2Lo() < __wii_mem2_end) SYS_SetArena2Lo(__wii_mem2_end);
     video_init();
-    WPAD_Init();
-    PAD_Init();
+    input_init();
     SYS_SetResetCallback(on_reset);
     SYS_SetPowerCallback(on_power);
     printf("Wiipout3 starting\n");
@@ -251,7 +254,7 @@ int main(void)
     load_shots(root);
 #endif
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
-                                   host_memory, host_present};
+                                   host_memory, host_present, host_input};
     if (!video_start_gx()) {
         printf("Wiipout3: GX setup failed. Press HOME to exit.\n");
         wait_for_exit();
