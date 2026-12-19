@@ -34,7 +34,7 @@ void ship_frontend_state_reset(PlayerProfile *profile, CodeState *codes, uint8_t
     uint8_t *scores = (uint8_t *)profile + offsetof(PlayerProfile, race_awards);
     memset(scores, 0, 0x6f0);
     for (unsigned i = 0; i < 8; ++i)
-        ship_asset_put32(scores + 0x644 + i * 24, INT32_MAX);
+        profile->best[i / 4][i % 4].time = INT32_MAX; /* a host value: menus and races read it */
     ship_progression_unlock(profile, 0);
 }
 

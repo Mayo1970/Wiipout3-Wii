@@ -5,7 +5,8 @@
 
 /* tmpfile(), except on the Switch: it has no temporary directory, and
  * Horizon cannot delete an open file, so there the stream lives in memory. */
-#ifdef __SWITCH__
+/* The Wii has no temporary directory either. */
+#if defined(__SWITCH__) || defined(__wii__)
 #include <errno.h>
 #include <limits.h>
 #include <stdlib.h>

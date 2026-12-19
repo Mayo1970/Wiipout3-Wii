@@ -59,7 +59,17 @@ apps/wiipout3/
 
 ## Save files
 
-The game writes its memory card images to `apps/wiipout3/memcard/` (`card1.mcd`, `card2.mcd`). They use the raw 128 KiB PlayStation format, the same as desktop Ship3out and most emulators. The game does not write to the Wii NAND.
+The game writes these files in `apps/wiipout3/`, on the drive that has the game data. It makes the missing ones at the start. It does not write to the Wii NAND.
+
+| File | Content |
+|---|---|
+| `memcard/card1.mcd`, `memcard/card2.mcd` | The memory cards, in the raw 128 KiB PlayStation format. Desktop Ship3out and most emulators use the same format. |
+| `timetrials/*.trial` | Your Time Trial runs, for the ghost. Desktop Ship3out reads them too. |
+| `wiipout3.cfg` | The settings: language, sound, game setup, player names and button setup. |
+
+The game saves by itself. It saves progress and records when they change, and the settings about one second after the last change. Do not switch the console off during a save.
+
+A `.bak` file is the old copy of a file that the game is replacing. If the power goes off at that moment, the game takes the old card or settings back at the next start.
 
 ## Launch the game
 

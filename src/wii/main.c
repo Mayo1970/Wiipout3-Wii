@@ -13,6 +13,7 @@
 #include "host.h"
 #include "input.h"
 #include "mem_report.h"
+#include "saves.h"
 #include "shots.h"
 #include "video.h"
 
@@ -56,6 +57,7 @@ static bool exit_requested(void)
     input_scan();
     if (power_requested) {
         audio_stop();
+        saves_flush();
         SYS_ResetSystem(SYS_POWEROFF, 0, 0);
     }
     if (input_home_pressed()) return true;
@@ -176,6 +178,7 @@ static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
 static void host_frame_wait(void *ctx)
 {
     (void)ctx;
+    saves_tick();
     const uint64_t now = gettime();
     if (now > pace_due + microsecs_to_ticks(LATE_US)) pace_due = now;
     if (now >= pace_due) return;
@@ -247,6 +250,12 @@ static void host_input(void *ctx, const LinkFrame *last, LinkAsk *ask)
     input_fill(last, ask);
 }
 
+static void host_options_changed(void *ctx)
+{
+    (void)ctx;
+    saves_options_changed();
+}
+
 static void host_report(void *ctx, const char *text)
 {
     (void)ctx;
@@ -303,11 +312,19 @@ int main(void)
 #ifdef WIIPOUT3_SHOTS
     load_shots(root);
 #endif
+    /* A recording starts from its own state, so a replay gets no card and no settings. */
+    if (!demo) {
+        char drive[8];
+        snprintf(drive, sizeof drive, "%.*s", (int)strcspn(root, ":"), root);
+        saves_open(drive);
+    }
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
                                    host_memory, host_present, host_input, host_sound,
 #ifndef WIIPOUT3_SHOTS
                                    host_skip_picture,
 #endif
+                                   .options = demo ? NULL : saves_options(),
+                                   .options_changed = host_options_changed,
     };
     if (!video_start_gx()) {
         printf("Wiipout3: GX setup failed. Press HOME to exit.\n");
@@ -319,6 +336,7 @@ int main(void)
     bool matched = true;
     const char *error = host_run(&platform, root, demo, &matched);
     audio_stop();
+    saves_flush();
     if (demo) printf("Wiipout3: replay %s\n", matched ? "matched" : "did not match");
     if (error) {
         console_on = true;

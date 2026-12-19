@@ -131,13 +131,13 @@ S = SDL, P = POSIX beyond newlib, T = threads or atomics, E = byte-order risk (H
 | `src/game/semantic_native.c`, `src/semantic_registry.c` | — | — | — | L | in-process records, same byte order on both ends |
 | `src/game/scene_record.c` | — | `clock_gettime` | — | L | builds the scene stream in memory |
 | `src/game/music_*.c` | **yes** | `stat`, `dirent` | — | L | see 4.1; FLAC is decoded by dr_flac, which is endian-safe |
-| `src/game/time_trial.c`, `recording_browser.c` | — | `dirent`, `stat` | — | **H** | ghost and recording files on SD |
+| `src/game/time_trial.c`, `recording_browser.c` | — | `dirent`, `stat` | — | **H** | ghost and recording files on SD. Done for ghosts (WP3-22): `save_order.h` keeps the files little-endian. Race recordings are not used on the Wii. |
 | `src/game/mdec.c`, `str.c`, `src/psyz/vlc_decode.c` | — | — | — | **H** | STR sectors and the VLC bitstream are read as little-endian words |
 | `third_party/psyz` libgpu (`libgpu.h`, `libgpu.c`, `decomp/libgpu/*`) | — | — | — | **H** | `P_TAG` bitfields (`addr:24`, `len:8`) and byte fields (`r0 g0 b0 code`) read as words; bit and byte order flip on big-endian |
 | `third_party/psyz` libgte (`libgte.c`, `decomp/libgte/*`) | — | — | — | M | `SVECTOR`/`CVECTOR` word casts |
 | `third_party/psyz/.../kernel.c` | — | — | interrupt emulation (no host threads) | — | `ship_psyz_atomic_*` is a counter, not an atomic |
 | `src/psyz/gpu_queue.c`, `gpu_backend.c`, `display_env.c`, `src/gpu.c` | — | — | — | **H** | parse GP0 packets and write the 1024×512 VRAM as 16-bit pixels |
-| `src/psyz/card.c` | — | `dirent`, `stat` | — | **H** | memory card images on SD |
+| `src/psyz/card.c` | — | `dirent`, `stat` | — | **H** | memory card images on SD. Done (WP3-22): `src/wii/saves.c` prepares them; `file_replace.h` and `temp_file.h` have Wii branches for libfat. |
 | `src/psyz/pad.c` | — | — | — | M | pad reply bytes |
 | `src/psyz/spu_*.c`, `cd_stream*.c`, `cd_mix.c`, `src/spu.c` | — | — | — | M | 16-bit register writes are native; ADPCM blocks are bytes; `spu_state_*` blobs and XA sectors need checks |
 | `src/gte.c` | — | — | — | L | arithmetic only |

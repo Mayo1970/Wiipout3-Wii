@@ -5,6 +5,7 @@
 #include "effects.h"
 #include "resources.h"
 #include "sound_reverb.h"
+#include "save_order.h"
 #include "nfe_save.h"
 #include "progression.h"
 #include "transform_ops.h"
@@ -524,6 +525,7 @@ static void merge_profile(const uint8_t source[PROFILE_BYTES])
 {
     PlayerProfile saved;
     memcpy(&saved, source, PROFILE_BYTES);
+    ship_save_order_profile(&saved);
     PlayerProfile *dst = &player_profile;
     for (unsigned mode = 0; mode < 2; ++mode)
         for (unsigned track = 0; track < 22; ++track)
@@ -572,6 +574,7 @@ static void save_progress(const ShipGame *game, uint8_t *data)
     memcpy(data + 18, game->entry.local_p1_name, 9);
     memcpy(data + 27, game->entry.local_p2_name, 9);
     memcpy(data + SAVE_PROFILE, &player_profile, PROFILE_BYTES);
+    ship_save_order_profile(data + SAVE_PROFILE);
     data[0x232c] = race_cheat_flags.unlock_cheats[0];
     memcpy(data + 0x232d, ship_executable_at(&game->executable, 0x80175eec, 2), 2);
 }
