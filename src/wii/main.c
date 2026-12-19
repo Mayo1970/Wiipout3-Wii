@@ -174,8 +174,6 @@ static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
     pace_due += microsecs_to_ticks((uint64_t)frames * 1000000 / AUDIO_RATE);
 }
 
-/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
- * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
 /* A vsync wait is idle time for the profiler; the caller's slot comes back after it. */
 static void vsync_idle(void)
 {
@@ -184,6 +182,8 @@ static void vsync_idle(void)
     profile_enter(slot);
 }
 
+/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
+ * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
 static void host_frame_wait(void *ctx)
 {
     (void)ctx;
@@ -201,7 +201,12 @@ static void host_frame_wait(void *ctx)
     }
 }
 
-#ifndef WIIPOUT3_SHOTS
+/* Profiles and shots need every field's picture, late or not. */
+#if !defined(WIIPOUT3_SHOTS) && !defined(WIIPOUT3_PROFILE)
+#define SKIP_LATE_PICTURES
+#endif
+
+#ifdef SKIP_LATE_PICTURES
 /* Whether the last picture was a movie's. A movie averages half a field of work, so it always catches up
  * and keeps its pictures through the field that the vsync wait can cost. */
 static bool movie;
@@ -210,9 +215,6 @@ static bool movie;
 static bool host_skip_picture(void *ctx)
 {
     (void)ctx;
-#ifdef WIIPOUT3_PROFILE
-    return false; /* the profile build does every field's full work */
-#endif
     static int drops;
     const bool skip = gettime() > pace_due + microsecs_to_ticks(movie ? MOVIE_DROP_US : DROP_US) && drops < MAX_DROPS;
     drops = skip ? drops + 1 : 0;
@@ -240,14 +242,12 @@ static void load_shots(const char *root)
 static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
-#ifndef WIIPOUT3_SHOTS
+#ifdef SKIP_LATE_PICTURES
     movie = frame->rgb24;
-#ifdef WIIPOUT3_PROFILE
-    while (video_flip_pending()) vsync_idle();
-#else
     // Without the vsync wait, the other XFB can still be on screen.
     if (video_flip_pending()) return;
-#endif
+#elif defined(WIIPOUT3_PROFILE)
+    while (video_flip_pending()) vsync_idle();
 #endif
     const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
     video_present(frame, rgb);
@@ -338,7 +338,7 @@ int main(void)
     }
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
                                    host_memory, host_present, host_input, host_sound,
-#ifndef WIIPOUT3_SHOTS
+#ifdef SKIP_LATE_PICTURES
                                    host_skip_picture,
 #endif
                                    .options = demo ? NULL : saves_options(),

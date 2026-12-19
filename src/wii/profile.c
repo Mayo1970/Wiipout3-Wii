@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "../../include/wipe/link.h"
 
@@ -83,27 +84,39 @@ size_t __wrap_fread(void *ptr, size_t size, size_t count, FILE *file)
     return n;
 }
 
+/* The worker's CPU time since the last call. */
+static uint64_t take_worker_ticks(void)
+{
+    u32 level;
+    _CPU_ISR_Disable(level);
+    const uint64_t ticks = worker_field_ticks;
+    worker_field_ticks = 0;
+    _CPU_ISR_Restore(level);
+    return ticks;
+}
+
 void profile_field(const LinkFrame *frame)
 {
     charge(ledger_now());
-    if (frame->finishes && !finish_reported) {
+    const uint64_t worker = take_worker_ticks();
+    /* An eliminated player never counts as a finish, but the results menu comes up. */
+    if ((frame->finishes || (frame->game_flags & LINK_GAME_RESULTS_MENU)) && !finish_reported) {
         finish_reported = true;
         SYS_Report("WIIPOUT3_PROFILE finish\n");
     }
     /* The pause menu's picture is not race time; the countdown on the grid is. */
-    const bool counts = frame->phase == PHASE_RACE && !frame->loading && !frame->finishes && !frame->pause_picture;
+    const bool counts = frame->phase == PHASE_RACE && !frame->loading && !finish_reported && !frame->pause_picture;
     if (counts) {
         char line[512];
         int at = snprintf(line, sizeof line, "WIIPOUT3_PROFILE %u", (unsigned)frame->frame);
         for (unsigned i = 0; i < PROFILE_SLOTS; ++i)
             at += snprintf(line + at, sizeof line - (size_t)at, " %u", (unsigned)ticks_to_microsecs(slots[i]));
         snprintf(line + at, sizeof line - (size_t)at, " %u %u\n",
-                 (unsigned)ticks_to_microsecs(worker_field_ticks), prims);
+                 (unsigned)ticks_to_microsecs(worker), (unsigned)prims);
         SYS_Report("%s", line);
-        for (unsigned i = 0; i < PROFILE_SLOTS; ++i) slots[i] = 0;
-        worker_field_ticks = 0;
-        prims = 0;
     }
+    memset(slots, 0, sizeof slots);
+    prims = 0;
     /* Restart after the print so the report is not charged to any slot. */
     ledger_mark = ledger_now();
 }
