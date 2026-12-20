@@ -13,7 +13,7 @@ HostOptions *saves_options(void);
 void saves_options_changed(void);
 /* Call once per field. */
 void saves_tick(void);
-/* Writes a change that still waits. Call it before the console goes off or the app ends. */
+/* Writes a change that still waits, and waits for every save to reach the SD card. Call it before the console goes off or the app ends. */
 void saves_flush(void);
 
 #endif

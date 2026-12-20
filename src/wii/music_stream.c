@@ -27,6 +27,7 @@ enum {
     RATE = 44100,
     FULL_PAUSE_US = 10000,
     PACE_PAUSE_US = 8000,
+    FILL_PAUSE_US = 4000, /* still 5 times the playing speed, but with no block of work that costs a picture */
 #ifdef __wii__
     WORKER_STACK = 128 << 10, /* dr_flac's open keeps a 66 KB struct on the stack */
     WORKER_PRIORITY = 72, /* above G's 64, so G cannot starve the decoder */
@@ -115,8 +116,8 @@ static void decode_track(drflac *flac, uint32_t gen)
             wait_for_close(gen);
             return;
         }
-        /* Keep G's CPU share when the ring is well ahead of the reader. */
-        if (queued > HALF_SECOND) usleep(PACE_PAUSE_US);
+        /* Keep G's CPU share, most of all when the ring is well ahead of the reader. */
+        usleep(queued > HALF_SECOND ? PACE_PAUSE_US : FILL_PAUSE_US);
     }
 }
 
@@ -143,6 +144,7 @@ static void play(uint32_t gen, char *path)
 static void *worker_main(void *arg)
 {
     (void)arg;
+    profile_background_thread();
     for (;;) {
         SDL_LockMutex(lock);
         while (!request_pending) SDL_WaitCondition(wake, lock);

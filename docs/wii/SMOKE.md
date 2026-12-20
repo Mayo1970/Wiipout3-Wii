@@ -96,6 +96,7 @@ Two temporary tests checked the saves. No race, renderer or sound check was run 
 | The start of a race against that ghost, on both hosts | The pictures are identical, with the ghost from the card and from the `.trial` file. |
 | `sh tools/endian_check.sh` | race1.dmo: 62 of 62 checks match on both hosts. |
 
+- Since WP3-31 a thread writes the saves. A scripted session in Dolphin changed the music volume, finished a Time Trial and left the game. All files were on the SD image, and a second boot raced against the ghost. With SD writes that fail, the log says `cannot save`, the race goes on and the exit does not hang.
 - A replay (`autoplay.dmo`) gets no card and no settings, because a recording starts from its own state.
 - Live play now uses Ship3out's Options pages. G cannot draw the retail Audio Setup page and stopped there. The rows that do nothing on the Wii are hidden.
 - The setup pages in the pause menu show no rows. G sends those rows as `LinkMenu` glyphs, and `src/wii/host.c` discards them. Found in WP3-30, not fixed.

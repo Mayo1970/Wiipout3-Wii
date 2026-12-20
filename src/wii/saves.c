@@ -9,6 +9,7 @@
 
 #include "../../include/wipe/card_image.h"
 #include "../../include/wipe/file_replace.h"
+#include "file_writer.h"
 
 /* newlib on libogc declares no setenv, but links one. */
 int setenv(const char *name, const char *value, int overwrite);
@@ -108,10 +109,8 @@ static void load_settings(void)
     printf("Settings: %s\n", settings_path);
 }
 
-static bool write_settings(const char *path)
+static void write_settings(FILE *f)
 {
-    FILE *f = fopen(path, "w");
-    if (!f) return false;
     fprintf(f, "# Wiipout3 settings. The game writes this file.\n");
     fprintf(f, "language = %lu\nmusic = %d\nskip-movies = %d\n", (unsigned long)options.language, options.music,
             options.skip_movies);
@@ -127,8 +126,6 @@ static bool write_settings(const char *path)
         for (unsigned row = 0; row < 8; row++) fprintf(f, " %04x", options.original.buttons[player][row]);
         fputc('\n', f);
     }
-    const bool ok = !ferror(f);
-    return fclose(f) == 0 && ok;
 }
 
 static bool make_folder(const char *path)
@@ -138,7 +135,7 @@ static bool make_folder(const char *path)
 }
 
 /* Makes a missing card. An unreadable one is kept as it is and not used. */
-static bool prepare_card(const char *path)
+static bool prepare_card(unsigned slot, const char *path)
 {
     ship_file_recover(path);
     uint8_t *image = malloc(MC_SIZE);
@@ -153,6 +150,7 @@ static bool prepare_card(const char *path)
         mc_format(image);
         ok = mc_save(path, image);
     }
+    if (ok) file_writer_card_add(slot, path, image);
     free(image);
     return ok;
 }
@@ -164,13 +162,14 @@ void saves_open(const char *drive)
     snprintf(settings_path, sizeof settings_path, "%s:/apps/wiipout3/wiipout3.cfg", drive);
     ship_file_recover(settings_path);
     load_settings();
+    if (!file_writer_start()) printf("No save thread: saves stop the game for a moment\n");
 
     char folder[64], path[96];
     snprintf(folder, sizeof folder, "%s:/apps/wiipout3/memcard", drive);
     const bool cards = make_folder(folder);
     for (unsigned slot = 0; slot < 2; slot++) {
         snprintf(path, sizeof path, "%s/" SHIP_CARD_FILENAME, folder, slot + 1);
-        if (cards && prepare_card(path)) {
+        if (cards && prepare_card(slot, path)) {
             setenv(slot ? "SHIP3OUT_CARD_2" : "SHIP3OUT_CARD", path, 1);
             printf("Memory card %u: %s\n", slot + 1, path);
         } else {
@@ -194,22 +193,28 @@ void saves_options_changed(void)
     settle = SETTLE_FIELDS;
 }
 
-void saves_flush(void)
+static void queue_settings(void)
 {
     if (!settle) return;
     settle = 0;
-    char tmp[sizeof settings_path + 4];
-    snprintf(tmp, sizeof tmp, "%s.new", settings_path);
-    if (write_settings(tmp) && ship_file_replace(tmp, settings_path)) {
-        printf("Settings saved\n");
-    } else {
-        printf("%s: cannot save the settings\n", settings_path);
-        remove(tmp);
-    }
+    char text[1024];
+    FILE *f = fmemopen(text, sizeof text, "w");
+    if (!f) return;
+    write_settings(f);
+    const bool ok = !fflush(f);
+    const long size = ftell(f);
+    fclose(f);
+    if (ok && size > 0) file_writer_settings(settings_path, text, (size_t)size);
+}
+
+void saves_flush(void)
+{
+    queue_settings();
+    file_writer_flush();
 }
 
 void saves_tick(void)
 {
     if (settle > 1) settle--;
-    else saves_flush();
+    else queue_settings();
 }

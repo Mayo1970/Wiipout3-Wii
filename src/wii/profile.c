@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 /* The ledger's clock excludes the music worker's CPU time, which is reported per field instead. */
 #include "profile.h"
 
@@ -6,10 +7,12 @@
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
 #include <ogc/machine/processor.h>
+#include <sdcard/wiisd_io.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../../include/wipe/link.h"
 #include "mem_report.h"
@@ -85,6 +88,54 @@ size_t __wrap_fread(void *ptr, size_t size, size_t count, FILE *file)
     return n;
 }
 
+/* libfat's SD card, wrapped so that each access is timed. */
+extern const DISC_INTERFACE __real___io_wiisd;
+DISC_INTERFACE __wrap___io_wiisd;
+static lwp_t background[2];
+static unsigned background_count;
+static uint32_t sd_waits;
+static uint64_t sd_ticks;
+
+void profile_background_thread(void)
+{
+    if (background_count < 2) background[background_count++] = LWP_GetSelf();
+}
+
+static bool sd_access(sec_t sector, sec_t count, void *in, const void *out)
+{
+    const uint64_t start = gettime();
+#ifdef WIIPOUT3_SD_DELAY_US
+    usleep(WIIPOUT3_SD_DELAY_US);
+#endif
+    const bool ok = in ? __real___io_wiisd.readSectors(sector, count, in) : __real___io_wiisd.writeSectors(sector, count, out);
+    const lwp_t self = LWP_GetSelf();
+    for (unsigned i = 0; i < background_count; i++)
+        if (background[i] == self) return ok;
+    sd_waits++;
+    sd_ticks += gettime() - start;
+    return ok;
+}
+
+static bool sd_read(sec_t sector, sec_t count, void *data) { return sd_access(sector, count, data, NULL); }
+static bool sd_write(sec_t sector, sec_t count, const void *data) { return sd_access(sector, count, NULL, data); }
+
+void profile_watch_sd(void)
+{
+    __wrap___io_wiisd = __real___io_wiisd;
+    __wrap___io_wiisd.readSectors = sd_read;
+    __wrap___io_wiisd.writeSectors = sd_write;
+}
+
+static void report_sd(const LinkFrame *frame)
+{
+    if (!sd_waits) return;
+    SYS_Report("WIIPOUT3_PROFILE_SD frame %u phase %u screen %d loading %u: %u waits, %u us\n", (unsigned)frame->frame,
+               (unsigned)frame->phase, (int)frame->screen, (unsigned)frame->loading, (unsigned)sd_waits,
+               (unsigned)ticks_to_microsecs(sd_ticks));
+    sd_waits = 0;
+    sd_ticks = 0;
+}
+
 /* The worker's CPU time since the last call. */
 static uint64_t take_worker_ticks(void)
 {
@@ -128,6 +179,7 @@ void profile_field(const LinkFrame *frame)
 {
     charge(ledger_now());
     const uint64_t worker = take_worker_ticks();
+    report_sd(frame);
     /* An eliminated player never counts as a finish, but the results menu comes up. */
     if ((frame->finishes || (frame->game_flags & LINK_GAME_RESULTS_MENU)) && !finish_reported) {
         finish_reported = true;

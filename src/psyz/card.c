@@ -12,6 +12,12 @@
 #include "wipe/card_image.h"
 #include <kernel.h>
 #include <libapi.h>
+#ifdef __wii__
+/* The card stays in memory and a worker writes it, so that no field waits for the SD card. */
+#include "../wii/file_writer.h"
+#define mc_read file_writer_card_read
+#define mc_save file_writer_card_save
+#endif
 #undef close /* host descriptor returned by mkstemp, not a BIOS card handle */
 
 enum { CARD_NAME = 20, CARD_BLOCK = 8192, CARD_FILES = 16 };
