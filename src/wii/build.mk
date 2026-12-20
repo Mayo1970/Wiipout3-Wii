@@ -22,9 +22,13 @@ endif
 ifeq ($(WII_INPUT_LOG),1)
 WII_CC += -DWIIPOUT3_INPUT_LOG
 endif
-# WII_PROFILE=1 logs per-field subsystem times; --wrap keeps the worker's SD reads out of its decode time.
+# WII_PROFILE=1 logs per-field subsystem times; --wrap times the SD card apart from the worker's decoding.
 ifeq ($(WII_PROFILE),1)
-WII_CC += -DWIIPOUT3_PROFILE -Wl,--wrap=fread
+WII_CC += -DWIIPOUT3_PROFILE -Wl,--wrap=fread,--wrap=__io_wiisd
+# WII_SD_DELAY_US=N adds N us to each SD access, because Dolphin's SD card is faster than a real one.
+ifneq ($(WII_SD_DELAY_US),)
+WII_CC += -DWIIPOUT3_SD_DELAY_US=$(WII_SD_DELAY_US)
+endif
 endif
 WII_LIBS := -L$(DEVKITPRO)/libogc/lib/wii -lwiiuse -lbte -lfat -lasnd -logc -lm
 WII_ELF2DOL := $(DEVKITPRO)/tools/bin/elf2dol
@@ -59,8 +63,11 @@ $(BUILD)/wii/profile.o: src/wii/profile.c src/wii/profile.h include/wipe/link.h 
 $(BUILD)/wii/mem_report.o: src/wii/mem_report.c src/wii/mem_report.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/saves.o: src/wii/saves.c src/wii/saves.h include/wipe/card_image.h include/wipe/file_replace.h include/wipe/link.h | $(BUILD)/wii
+$(BUILD)/wii/saves.o: src/wii/saves.c src/wii/saves.h src/wii/file_writer.h include/wipe/card_image.h include/wipe/file_replace.h include/wipe/link.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/wii/file_writer.o: src/wii/file_writer.c src/wii/file_writer.h src/wii/profile.h include/wipe/card_image.h include/wipe/file_replace.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(SDL_CFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/audio_out.o: src/wii/audio_out.c src/wii/audio_out.h src/wii/music_stream.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
@@ -79,7 +86,7 @@ $(BUILD)/scene/scene.o: CFLAGS += -Wno-scalar-storage-order
 $(BUILD)/wii/scene_view.o: src/wii/scene_view.c src/wii/scene_view.h src/wii/gpu_gx.h src/scene/scene.h src/classic/classic_present.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/wii/handoff.o $(BUILD)/wii/mem2.o $(WII_SCENE_OBJS) \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/file_writer.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/wii/handoff.o $(BUILD)/wii/mem2.o $(WII_SCENE_OBJS) \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld

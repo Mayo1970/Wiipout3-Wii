@@ -69,6 +69,7 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 |---|---|
 | `src/wii/*.c` (new) | window loop, video, GX present, input, audio out (`audio_out.c`, WP3-20), movie sound (`movie_sound.c`, WP3-21), files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20, WP3-21) |
 | `src/wii/handoff.c` | in-memory link to G, without the 4 MB ring of `src/link_pipe.c` (WP3-30) |
+| `src/wii/file_writer.c` | save thread: card images, trial files and settings (WP3-31) |
 | `src/scene/scene.c` | decodes G's scene stream for Classic |
 | `src/classic/classic_{present,models,circuit,sky}.c` | Classic present |
 | `src/gpu.c` as `classic_raster.o` (`-DSHIP_CLASSIC_RASTER`) | draws G's recorded race scenes with GX, once per vsync (WP3-30) |

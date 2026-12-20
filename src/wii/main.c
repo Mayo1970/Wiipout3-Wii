@@ -431,6 +431,7 @@ int main(void)
     SYS_SetResetCallback(on_reset);
     SYS_SetPowerCallback(on_power);
     printf("Wiipout3 starting\n");
+    profile_watch_sd();
     fatInitDefault();
 
     const char *root = find_data_root();

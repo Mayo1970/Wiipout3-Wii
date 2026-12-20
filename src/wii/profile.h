@@ -20,6 +20,10 @@ void profile_field(const LinkFrame *frame);
 void profile_missed(uint32_t vsyncs);
 void profile_worker_begin(void);
 void profile_worker_end(void);
+/* The calling thread may wait for the SD card; any other wait is logged with its field. */
+void profile_background_thread(void);
+/* Call it before the SD card is mounted. */
+void profile_watch_sd(void);
 #else
 static inline ProfileSlot profile_enter(ProfileSlot slot) { return slot; }
 static inline void profile_prim(void) {}
@@ -27,6 +31,8 @@ static inline void profile_field(const LinkFrame *frame) { (void)frame; }
 static inline void profile_missed(uint32_t vsyncs) { (void)vsyncs; }
 static inline void profile_worker_begin(void) {}
 static inline void profile_worker_end(void) {}
+static inline void profile_background_thread(void) {}
+static inline void profile_watch_sd(void) {}
 #endif
 
 #endif

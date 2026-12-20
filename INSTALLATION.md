@@ -67,7 +67,7 @@ The game writes these files in `apps/wiipout3/`, on the drive that has the game 
 | `timetrials/*.trial` | Your Time Trial runs, for the ghost. Desktop Ship3out reads them too. |
 | `wiipout3.cfg` | The settings: language, sound, game setup, player names and button setup. |
 
-The game saves by itself. It saves progress and records when they change, and the settings about one second after the last change. Do not switch the console off during a save.
+The game saves by itself. It saves progress and records when they change, and the settings about one second after the last change. Saves run in the background. An exit or the power button waits for them, so do not cut the power during a save.
 
 A `.bak` file is the old copy of a file that the game is replacing. If the power goes off at that moment, the game takes the old card or settings back at the next start.
 

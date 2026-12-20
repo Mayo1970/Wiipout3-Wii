@@ -14,6 +14,9 @@
 #include <libapi.h>
 #include "wipe/file_replace.h"
 #include "wipe/trial_card.h"
+#ifdef __wii__
+#include "../wii/file_writer.h"
+#endif
 #undef close
 
 #define DETACHED_MAGIC "S3TT"
@@ -151,6 +154,9 @@ void ship_trial_list(ShipTrial *t)
 {
     ship_trial_close(t);
     t->notice = NULL;
+#ifdef __wii__
+    file_writer_trial_wait();
+#endif
     size_t capacity = 0;
     for (unsigned slot = 0; slot < 2; ++slot) {
         char path[26] = "bu00:" SHIP_TRIAL_CARD_PREFIX "*";
@@ -317,7 +323,7 @@ void ship_game_trial_save(ShipGame *game)
     ship_save_order(image + CONTROL_OFFSET, 2, CONTROL_BYTES / 2);
     if (!detached && (game->port_settings.values.input_devices & LINK_INPUT_RETAIL_TRIAL))
         memcpy(image + INPUT_MAGIC_OFFSET, RETAIL_INPUT_MAGIC, 4);
-    char path[1536], tmp[1552];
+    char path[1536];
     snprintf(path, sizeof path, "%s/%02u-%u-%u-%d-%s.trial", directory, r->track_id, r->speed_class,
              r->classes[0], clock, detached ? "native" : "pal");
     bool card_ok = detached;
@@ -343,9 +349,14 @@ void ship_game_trial_save(ShipGame *game)
             ship_psyz_card_replace_named(card, *old ? old : NULL, image, sizeof image);
     }
     if (replay->count) memcpy(image + MAGIC_OFFSET, detached ? DETACHED_MAGIC : PAL_POSE_MAGIC, 4);
+#ifdef __wii__
+    FILE *f = file_writer_trial_open();
+#else
+    char tmp[1552];
     snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
     int fd = mkstemp(tmp);
     FILE *f = fd < 0 ? NULL : fdopen(fd, "wb");
+#endif
     bool ok = f && fwrite(image, 1, sizeof image, f) == sizeof image;
     if (ok && replay->count) {
         const size_t count = replay->count + replay->sample_count;
@@ -360,9 +371,13 @@ void ship_game_trial_save(ShipGame *game)
                                 (j + 1) * SHIP_TRAIL_UNITS / frame->steps);
         }
     }
+#ifdef __wii__
+    ok = file_writer_trial_close(f, path, ok);
+#else
     if (f) { if (fclose(f)) ok = false; } else if (fd >= 0) close(fd);
     if (ok) ok = ship_file_replace(tmp, path);
     if (!ok) unlink(tmp);
+#endif
     t->notice = !ok ? "Trial file save failed" : !card_ok ? "File saved / card unavailable" : "Time trial saved";
     fprintf(stderr, "[G] %s: %s\n", t->notice, path);
 }

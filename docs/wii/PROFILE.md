@@ -1,4 +1,4 @@
-# Frame time (WP3-29, WP3-30)
+# Frame time (WP3-29, WP3-30, WP3-31)
 
 `make wii WII_PROFILE=1` builds a DOL in `build/wii-profile` that logs the time of each subsystem for every race picture. `sh tools/profile.sh [TRACK...]` builds it, plays one autopilot race per track in headless Dolphin and prints the tables. It needs the data from `sh tools/data_tool.sh`, and Python on the PC. The logs and recordings go to `build/profile`, or `build/profile-60` at 60 Hz.
 
@@ -10,11 +10,14 @@
 | `TIMEOUT` | The limit per race in seconds. The default is 1500. |
 | `SMOKE_ASSETS`, `DOLPHIN_IMAGE` | As in [SMOKE.md](SMOKE.md). |
 
+`make wii WII_PROFILE=1 WII_SD_DELAY_US=N` also adds N us to each SD access, because Dolphin's SD card is faster than a real one. Make does not track it, so delete `build/wii-profile/wii/profile.o` first.
+
 ## Method
 
 - `src/wii/profile.c` keeps one ledger. At any moment one slot is current, so the slots add up to the wall time.
 - The music worker can interrupt every other part. Its time is taken out of their slots and has its own column. Its waits for the SD card do not count.
 - "Frame time" is all the work of one shown picture. The vsync wait does not count.
+- A `WIIPOUT3_PROFILE_SD` line shows each field in which the game or the window waited for the SD card. The music and save threads do not count.
 - The rows stay in MEM2 until the finish, because logging costs time.
 - A missed vsync is a vsync in the race that shows no new picture. The count starts at the third race picture, when the queue of finished pictures is full.
 - Each race is a single race at Phantom speed with 12 ships and live play's settings, from the grid to the end of the player's race.
@@ -84,6 +87,29 @@ Times are in ms per picture.
 | GTE | An exact 32-bit path for projection, used where no overflow is possible. 20 million random cases give the same result as before. |
 | SPU | Voices are mixed in blocks of 64 samples, with a fast path for a steady envelope. The output is the same bit for bit. |
 
+## What WP3-31 changed
+
+The tables above are from WP3-30. These results are from WP3-31, with 0 missed vsyncs in each race:
+
+| Race | Mean | 95% | 99% | Slowest |
+|---|---|---|---|---|
+| Gare d'Europa, 60 Hz | 8.5 | 13.8 | 16.1 | 26.3 |
+| Sagarmatha, 60 Hz | 8.8 | 13.6 | 15.1 | 25.0 |
+| Gare d'Europa, PAL 50 Hz | 9.5 | 14.3 | 16.4 | 26.3 |
+
+- **Music track change:** the worker decoded half a second of music without a pause. It now pauses after each block. On Gare d'Europa its time in the picture where the next track starts went from 13.3 to 3.7 ms, and that picture from 27.9 to 18.0 ms or less.
+- **Saves:** `src/wii/file_writer.c` writes the cards, the trial files and the settings on a thread below the game. The card images stay in MEM2, so the game also reads them from there.
+
+A scripted live session in Dolphin, with 20 ms added to each SD access, gave these waits:
+
+| Part | Fields that waited for the SD card |
+|---|---|
+| Settings, card and trial file saves | None |
+| Menus and a race, after their loading | None |
+| Boot, race loading | Expected: the game loads its data there |
+| Logo and intro movies | 1 to 5 accesses in some fields, because the movie is read from the card as it plays |
+| The Load Ghost list, and the start of a ghost | 5 accesses each with one ghost. More ghosts need more. |
+
 ## What is left
 
-The slowest picture is the one in which the music starts its next track. The worker then takes about 13 ms. WP3-31 covers that.
+The slowest picture of a race is now one near its start (26.3 ms on Gare d'Europa). The queue of finished pictures covers it.

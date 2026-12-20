@@ -32,6 +32,9 @@ The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 
 | Classic VRAM and its shadow | `vram`, `vram_hi`, `src/gpu.c` built as `classic_raster.o` | 1.00 MiB + 1.50 MiB | MEM1, MEM2 | Hot, bulk | Classic has its own PS1 VRAM (WP3-30). |
 | Music ring | `music_ring`, `src/wii/music_stream.c` | 512 KiB (524288 B) | MEM2 | Bulk | FLAC frames that the decoder worker fills and G reads (WP3-20). The 4 KiB decode block is in MEM1. |
 | Music worker stack | `worker_stack`, `src/wii/music_stream.c` | 128 KiB (131072 B) | MEM2 | Bulk | LWP decoder thread at priority 72; dr_flac's open keeps a 66 KB struct on it (WP3-20). |
+| Memory card images | `card_images`, `card_copy`, `src/wii/file_writer.c` | 384 KiB (393216 B) | MEM2 | Bulk | Both cards, and the copy that the save thread writes (WP3-31). |
+| Trial file | `trial_file`, `src/wii/file_writer.c` | 1.00 MiB (1048576 B) | MEM2 | Bulk | A finished Time Trial until the save thread has written it. Holds about 11 minutes of race (WP3-31). |
+| Save thread stack | `writer_stack`, `src/wii/file_writer.c` | 32 KiB (32768 B) | MEM2 | Bulk | LWP thread at priority 48, below the game (WP3-31). |
 | Sound output ring | `ring`, `src/wii/audio_out.c` | 32 KiB (32768 B) | MEM1 | Hot | 8192 stereo frames, read by ASND in 1024-frame blocks (WP3-20). |
 | G thread stack | `memalign` in `spawn()`, `src/wii/main.c` | 256 KiB (262144 B) | MEM1 heap | Hot | Stack for G. Measured use: 26 KB. |
 | libogc main stack | `s_mainStack`, libogc | 128 KiB (131072 B) | MEM1 | Hot | Main thread stack. |
@@ -74,6 +77,10 @@ Gare d'Europa, a full race with the profile build. The link's 4 MB ring is gone,
 | finish | 1845 KB | 1485 KB | 4447 KB |
 
 MEM1 free goes down to 1485 KB on PAL 576i, below the old 4 MB rule. A race longer than these was not measured. The MEM2 numbers include the profile rows, which the normal build does not have.
+
+## WP3-31 run
+
+Same race as WP3-30, 60 Hz, profile build. The save buffers take 1.4 MB of MEM2. At the finish, MEM1 free is 1836 KB and MEM2 free is 2655 KB.
 
 ## Earlier run with `game` in MEM1 (rejected)
 
