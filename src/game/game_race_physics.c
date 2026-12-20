@@ -496,7 +496,7 @@ static void race_replay_substep(ShipGameRace *race, ShipReplayFrame *taken,
         const ShipReplaySample *previous = phase > 1 ? replay->samples[replayed->substep + phase - 2] : NULL;
         for (unsigned i = 0; i < SCENE_SHIP_COUNT; ++i) {
             Ship *ship = &race_ships[i];
-            ship->last_section = previous ? previous[i].section : replayed->ship[i].sample.section;
+            ship->last_section = previous ? previous[i].section : replayed->ship[ship_replay_slot(i)].sample.section;
             race_replay_restore(ship, &sample[i], &race->pitch_fractions[i]);
         }
     }
@@ -511,6 +511,14 @@ static void race_replay_motion(ShipGame *game)
         if (replay->count == replay->capacity) {
             const size_t capacity = replay->capacity ? replay->capacity * 2 : 256;
             ShipReplayFrame *frames = realloc(replay->frames, capacity * sizeof *frames);
+#ifdef __wii__
+            /* A Time Trial file without poses replays from its controls, so a very long run still saves. */
+            if (!frames) {
+                replay->capture = false;
+                replay->count = 0;
+                return;
+            }
+#endif
             if (!frames) abort();
             replay->frames = frames;
             replay->capacity = capacity;
@@ -524,9 +532,10 @@ static void race_replay_motion(ShipGame *game)
         frame->substep_actions = ship_game_race_substep_actions(game);
         memset(frame->input, 0, sizeof frame->input);
         for (unsigned port = 0; port < 2; ++port) frame->input[port][0] = replay->pending[port];
-        for (unsigned i = 0; i < 15; ++i) {
+        for (unsigned slot = 0; slot < SHIP_REPLAY_SHIPS; ++slot) {
+            const unsigned i = SHIP_REPLAY_SHIPS == 1 ? (unsigned)race_primary_racer_index : slot;
             const Ship *ship = &race_ships[i];
-            frame->ship[i] = (ShipReplayPose){
+            frame->ship[slot] = (ShipReplayPose){
                 .sample = race_replay_sample(ship,
                     race->precise_pitch_players & (1u << i) ? race->pitch_fractions[i] : 0),
                 .last_section = ship->last_section, .wall = race->wall_impacts[i],
@@ -536,7 +545,7 @@ static void race_replay_motion(ShipGame *game)
     } else if (race->playback_mode == 2 && replay->detached) {
         const ShipReplayFrame *frame = race_replay_frame(replay, race->frame_clock);
         if (!frame) return;
-        for (unsigned i = 0; i < 15; ++i) {
+        for (unsigned i = 0; i < SHIP_REPLAY_SHIPS; ++i) {
             Ship *ship = &race_ships[i];
             const ShipReplayPose *pose = &frame->ship[i];
             race_replay_restore(ship, &pose->sample, &race->pitch_fractions[i]);

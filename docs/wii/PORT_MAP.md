@@ -25,8 +25,8 @@ Compiler facts for the Wii target (`powerpc-eabi-gcc -mrvl`):
 **Decision: two libogc threads, the Switch shape.**
 
 1. The main thread runs the Wii window loop (`src/wii/`): video, GX present, input, audio output, HOME and power handling.
-2. G runs `machine_g_main()` on a second thread, with a `MachineLink` over `link_pipe` in memory. G's game code runs on its own stack inside that thread (`game_stack.c`).
-3. Both threads have the same priority. They hand over at blocking `link_pipe` calls, so no thread spins.
+2. G runs `machine_g_main()` on a second thread, with a `MachineLink` over `src/wii/handoff.c`, which copies straight from the writer to the reader. G's game code runs on its own stack inside that thread (`game_stack.c`).
+3. Both threads have the same priority. They hand over at blocking `handoff` calls, so no thread spins.
 4. There are no raster workers. Broadway has one core; `gpu.c` rasterises serially. Since WP3-16, G's `gpu.c` draws with GX (`src/wii/gpu_gx.c`, see [GX_GPU.md](GX_GPU.md)); G and the window share the GX FIFO in turn, because G only draws between reading an ask and sending its reply.
 
 Reasons:
@@ -68,10 +68,10 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 | Unit | Use on Wii |
 |---|---|
 | `src/wii/*.c` (new) | window loop, video, GX present, input, audio out (`audio_out.c`, WP3-20), movie sound (`movie_sound.c`, WP3-21), files, lifecycle (WP3-12, WP3-14, WP3-18, WP3-20, WP3-21) |
-| `src/link_pipe.c` | in-memory link to G |
+| `src/wii/handoff.c` | in-memory link to G, without the 4 MB ring of `src/link_pipe.c` (WP3-30) |
 | `src/scene/scene.c` | decodes G's scene stream for Classic |
 | `src/classic/classic_{present,models,circuit,sky}.c` | Classic present |
-| `src/gpu.c` as `classic_raster.o` (`-DSHIP_CLASSIC_RASTER`) | not linked: the Wii shows G's own picture, which G's `gpu.c` draws with GX (WP3-16) |
+| `src/gpu.c` as `classic_raster.o` (`-DSHIP_CLASSIC_RASTER`) | draws G's recorded race scenes with GX, once per vsync (WP3-30) |
 | `src/config.c` | settings file, `video_preset()` |
 | `src/spu.c`, `src/log.c`, `src/semantic_registry.c`, `src/demo.c` | shared with G (one copy) |
 
@@ -106,11 +106,11 @@ Plus the shared host objects that G calls: `src/spu.c`, `src/log.c`, `src/semant
 
 | Symbol group | Source on Wii | Note |
 |---|---|---|
-| `pthread_*` | `libsysbase.a` (newlib over libogc LWP) | available for the G thread and `link_pipe` |
+| `pthread_*` | `libsysbase.a` (newlib over libogc LWP) | available for the G thread |
 | `opendir`, `readdir`, `closedir`, `stat`, `remove`, `rename` | `libsysbase.a` + libfat devoptab | `card.c`, `time_trial.c`, `recording_browser.c` |
 | `clock_gettime` | `libsysbase.a` | `scene_record.c` timing |
 | `getenv` | newlib | returns NULL on the Wii; every `SHIP3OUT_*` dev switch is off |
-| `__divdi3`, `__fixdfdi` and other 64-bit helpers | `libgcc` | available for the G thread and `link_pipe` |
+| `__divdi3`, `__fixdfdi` and other 64-bit helpers | `libgcc` | available for the G thread |
 | `sysconf(_SC_NPROCESSORS_ONLN)` | none | only `raster_worker.c`, which is excluded |
 | `__atomic_*_8` | none | only `raster_worker.c`, which is excluded |
 

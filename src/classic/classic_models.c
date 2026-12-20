@@ -121,6 +121,7 @@ static double glow_level(const uint16_t *vram, const int16_t center[2], const Sc
     const int area=box->width*box->height;
     if (!area || x<0 || y<0 || x+box->width>SCENE_VRAM_W || y+box->height>SCENE_VRAM_H) return 0;
     unsigned lit=0;
+    classic_raster_sync(x,y,box->width,box->height);
     for (int row=0; row<box->height; ++row) {
         const uint16_t *src=vram+(y+row)*SCENE_VRAM_W+x;
         for (int col=0; col<box->width; ++col) lit+=(src[col]&box->mask)==box->mask;
@@ -164,6 +165,7 @@ void classic_glow_sample(ClassicGlow *state, const DecodedScene *scene, double b
                 &state->brightness[box->ship],state->pixels,total,box->mask) : 0;
             if (!total) continue;
             uint8_t *dst=(uint8_t *)state->pixels;
+            classic_raster_sync(box->x,box->y,box->width,box->height);
             for (int row=0; row<box->height; ++row) {
                 const uint16_t *src=scene->vram+((box->y+row)&(SCENE_VRAM_H-1))*SCENE_VRAM_W;
                 unsigned x=box->x & (SCENE_VRAM_W-1);

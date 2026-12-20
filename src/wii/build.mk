@@ -41,13 +41,13 @@ $(BUILD)/wii:
 	mkdir -p $@
 
 ifeq ($(WII_HOST),1)
-$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_report.h src/wii/profile.h src/wii/saves.h src/wii/shots.h src/wii/video.h src/wii/audio_out.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_report.h src/wii/profile.h src/wii/saves.h src/wii/shots.h src/wii/video.h src/wii/audio_out.h src/wii/gpu_gx.h src/wii/scene_view.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/input.o: src/wii/input.c src/wii/input.h include/wipe/link.h include/wipe/pad.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h src/wii/profile.h include/wipe/link.h | $(BUILD)/wii
+$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h src/wii/mem2.h src/wii/profile.h include/wipe/gpu.h include/wipe/link.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h src/wii/profile.h include/wipe/gpu.h | $(BUILD)/wii
@@ -65,7 +65,21 @@ $(BUILD)/wii/saves.o: src/wii/saves.c src/wii/saves.h include/wipe/card_image.h 
 $(BUILD)/wii/audio_out.o: src/wii/audio_out.c src/wii/audio_out.h src/wii/music_stream.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/link_pipe.o \
+$(BUILD)/wii/mem2.o: src/wii/mem2.c src/wii/mem2.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+# Only the GX build draws G's scenes; the software rasteriser shows G's own pictures.
+ifeq ($(WII_GX),1)
+WII_SCENE_OBJS := $(BUILD)/wii/scene_view.o $(BUILD)/scene/scene.o $(BUILD)/classic/classic_present.o $(CLASSIC_DRAW_OBJS)
+endif
+# The scene copy is several MB, so its own allocations go to MEM2.
+$(BUILD)/scene/scene.o: CPPFLAGS += -DWIIPOUT3_MEM2_HEAP -include src/wii/mem2.h
+# Its packet tags change storage order on purpose.
+$(BUILD)/scene/scene.o: CFLAGS += -Wno-scalar-storage-order
+$(BUILD)/wii/scene_view.o: src/wii/scene_view.c src/wii/scene_view.h src/wii/gpu_gx.h src/scene/scene.h src/classic/classic_present.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/wii/handoff.o $(BUILD)/wii/mem2.o $(WII_SCENE_OBJS) \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld
@@ -78,20 +92,22 @@ endif
 # The G-only replay for the endian check: the host core on pthreads, with G's
 # objects. Build with WII_HOST=1 and SDL_CFLAGS=-Isrc/wii/shim.
 REPLAY_LIBS ?= -lm -pthread
-REPLAY_HOST_OBJS := $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/shots.o $(BUILD)/wii/posix_main.o
+REPLAY_HOST_OBJS := $(BUILD)/wii/host.o $(BUILD)/wii/handoff.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/shots.o $(BUILD)/wii/posix_main.o
 $(BUILD)/wii/posix_main.o: src/wii/posix_main.c src/wii/host.h src/wii/shots.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 $(BUILD)/wii/shots.o: src/wii/shots.c src/wii/shots.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 $(BUILD)/wii/movie_sound.o: src/wii/movie_sound.c src/wii/movie_sound.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
-$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/wii/movie_sound.h src/wii/profile.h src/link_pipe.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
+$(BUILD)/wii/handoff.o: src/wii/handoff.c src/wii/handoff.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(SDL_CFLAGS) $(CFLAGS) -c -o $@ $<
+$(BUILD)/wii/host.o: src/wii/host.c src/wii/host.h src/wii/movie_sound.h src/wii/profile.h src/wii/handoff.h include/wipe/link.h include/wipe/machine_g.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 .PHONY: wiipout3-replay
 wiipout3-replay: $(BUILD)/wiipout3-replay
-$(BUILD)/wiipout3-replay: $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(BUILD)/link_pipe.o $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o $(call GROUP_LIBS,$(GAME_MAIN_LIBS)) $(REPLAY_LIBS)
+$(BUILD)/wiipout3-replay: $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(REPLAY_HOST_OBJS) $(WINDOW_G_OBJS) $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o $(call GROUP_LIBS,$(GAME_MAIN_LIBS)) $(REPLAY_LIBS)
 
 wii-dist: wii packaging/wii/meta.xml packaging/wii/icon.png LICENSE
 	mkdir -p $(WII_DIST)

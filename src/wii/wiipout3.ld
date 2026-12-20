@@ -5,7 +5,7 @@ SECTIONS
     .mem2 0x90002000 (COPY) : {
         __wii_mem2_start = .;
         *(.bss.game .bss.sent_meshes .bss.vram_hi .bss.mirror .bss.sn .bss.fifo)
-        *(.bss.owners .bss.audio .bss.ram .bss.spu_writes .bss.packets.* .bss.ship_scene_point_revision .bss.music_ring .bss.worker_stack)
+        *(.bss.owners .bss.audio .bss.ram .bss.spu_writes .bss.packets.* .bss.ship_scene_point_revision .bss.music_ring .bss.worker_stack .bss.profile_rows)
         . = ALIGN(32);
         __wii_mem2_end = .;
     }

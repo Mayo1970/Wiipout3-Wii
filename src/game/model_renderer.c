@@ -123,18 +123,25 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
     clip->mode = settings->track_space ? 0 : 1;
     if (settings->track_space) memcpy(clip->offset, settings->translation, sizeof clip->offset);
     unsigned common = 15;
-    for (unsigned i = 0; i < ((model->vertex_count + 1) & ~1u); ++i) {
+    const unsigned vertices = (model->vertex_count + 1) & ~1u;
+    for (unsigned i = 0; i < vertices; ++i) {
         const int16_t *pair = model->vertices[i / 2];
         int32_t xyz[3] = {pair[(i & 1) ? 4 : 0], pair[(i & 1) ? 5 : 1], pair[(i & 1) ? 3 : 2]};
         if (settings->track_space)
             for (unsigned axis = 0; axis < 3; ++axis)
                 xyz[axis] = (int32_t)((uint32_t)xyz[axis] + (uint32_t)settings->translation[axis]) >> 1;
-        gte_write_data(g, 0, (uint16_t)xyz[0] | ((uint32_t)(uint16_t)xyz[1] << 16));
-        gte_write_data(g, 1, (uint16_t)xyz[2]);
-        gte_execute(g, 0x4a180001u);
-        uint32_t xy = gte_read_data(g, 14);
+        const int16_t vec[3] = {(int16_t)xyz[0], (int16_t)xyz[1], (int16_t)xyz[2]};
+        uint32_t xy, sz;
+        /* The last four vertices fill the SXY and SZ FIFOs as they were. */
+        if (i + 4 >= vertices || !gte_project(g, vec, &xy, &sz)) {
+            gte_write_data(g, 0, (uint16_t)xyz[0] | ((uint32_t)(uint16_t)xyz[1] << 16));
+            gte_write_data(g, 1, (uint16_t)xyz[2]);
+            gte_execute(g, 0x4a180001u);
+            xy = gte_read_data(g, 14);
+            sz = gte_read_data(g, 19);
+        }
         workspace[i].sx = (int16_t)xy; workspace[i].sy = (int16_t)(xy >> 16);
-        const uint32_t depth = gte_read_data(g, 19) << settings->track_space;
+        const uint32_t depth = sz << settings->track_space;
         if (depth > UINT16_MAX && settings->reject_depth_wrap && i < model->vertex_count)
             return model->primitives[0];
         workspace[i].depth = (uint16_t)depth;
@@ -157,15 +164,12 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
             v[i] = &workspace[indices[i]];
             outside &= v[i]->outside;
             near |= v[i]->depth < (settings->track_space ? 1700u : 250u);
-            if (i < 3) {
-                uint32_t xy = (uint16_t)v[i]->sx | ((uint32_t)(uint16_t)v[i]->sy << 16);
-                gte_write_data(g, 12 + i, xy);
-            }
         }
-        gte_execute(g, 0x4b400006u);
+        const int16_t xy[3][2] = {{v[0]->sx, v[0]->sy}, {v[1]->sx, v[1]->sy}, {v[2]->sx, v[2]->sy}};
+        gte_nclip_screen(g, xy[0], xy[1], xy[2]);
         if (!outside) {
             const uint8_t *before = settings->verify_projection ? ctx->packets : NULL;
-            for (unsigned i = 0; i < corners; ++i) gte_write_data(g, (corners == 3 ? 17 : 16) + i, v[i]->depth);
+            for (unsigned i = 0; i < corners; ++i) g->sz[4 - corners + i] = v[i]->depth;
             if (near) {
                 clip->vertices = model->vertices;
                 memcpy(clip->indices, indices, 4);
@@ -187,7 +191,7 @@ int32_t ship_renderer_model(ShipRenderer *ctx, const ShipModel *model,
             } else {
                 bool backface = (flags & 1) && (int32_t)gte_read_data(g, 24) < 0;
                 if (!textured || !backface) {
-                    gte_execute(g, corners == 3 ? 0x4b58002du : 0x4b68002eu);
+                    gte_average_z(g, corners);
                     if (!backface) {
                         uint8_t *packet = ctx->packets;
                         uint8_t *payload = packet + offsetof(POLY_F3, r0);

@@ -1,10 +1,11 @@
-# Frame time (WP3-29)
+# Frame time (WP3-29, WP3-30)
 
-`make wii WII_PROFILE=1` builds a DOL in `build/wii-profile` that logs the time of each subsystem for every race field. `sh tools/profile.sh [TRACK...]` builds it, plays one autopilot race per track in headless Dolphin and prints the tables. It needs the data from `sh tools/data_tool.sh`, and Python on the PC. The logs and recordings go to `build/profile`.
+`make wii WII_PROFILE=1` builds a DOL in `build/wii-profile` that logs the time of each subsystem for every race picture. `sh tools/profile.sh [TRACK...]` builds it, plays one autopilot race per track in headless Dolphin and prints the tables. It needs the data from `sh tools/data_tool.sh`, and Python on the PC. The logs and recordings go to `build/profile`, or `build/profile-60` at 60 Hz.
 
 | Variable | Use |
 |---|---|
 | `PROFILE_SPEED` | `vector`, `venom`, `rapier` or `phantom` (default). |
+| `PROFILE_VIDEO` | `pal` (576i 50 Hz, default) or `eurgb60` (480i 60 Hz). |
 | `PROFILE_JOBS` | Races at the same time. The default is 4. |
 | `TIMEOUT` | The limit per race in seconds. The default is 1500. |
 | `SMOKE_ASSETS`, `DOLPHIN_IMAGE` | As in [SMOKE.md](SMOKE.md). |
@@ -13,74 +14,76 @@
 
 - `src/wii/profile.c` keeps one ledger. At any moment one slot is current, so the slots add up to the wall time.
 - The music worker can interrupt every other part. Its time is taken out of their slots and has its own column. Its waits for the SD card do not count.
-- "Frame time" is all the work of one PAL field. The vsync wait does not count.
-- The profile build draws every picture. The normal build drops the picture of a late field.
-- Each race is a single race at Phantom speed with 12 ships, on PAL 576i, from the grid to the end of the player's race.
+- "Frame time" is all the work of one shown picture. The vsync wait does not count.
+- The rows stay in MEM2 until the finish, because logging costs time.
+- A missed vsync is a vsync in the race that shows no new picture. The count starts at the third race picture, when the queue of finished pictures is full.
+- Each race is a single race at Phantom speed with 12 ships and live play's settings, from the grid to the end of the player's race.
 
 Limits:
 
-- Dolphin does not model the Wii's caches, its memory speed or the time that GX needs to draw. `gx_wait` is therefore close to 0. Real hardware can be slower.
-- The times repeat: two runs of Porto Kora differ by about 1 us per field.
+- Dolphin does not model the Wii's caches, its memory speed or the time that GX needs to draw. `gx_wait` is therefore close to 0. Real hardware can be slower. WP3-25 checks it.
+- The times repeat, whatever the load of the PC is.
 
-## Result per track
+## How a race is shown
 
-A PAL field has 20.0 ms and a 60 Hz field has 16.7 ms. Times are in ms.
+The game still updates at the stock PAL rate. G records each race scene and does not draw it. The host draws that scene with Classic once per vsync, in between two updates: 60 pictures per second on a 60 Hz mode and 50 on PAL 50 Hz. Up to two finished pictures wait for their vsync, so one slow picture does not show.
 
-| Track | Mean | 95% | 99% | Slowest | Fields over 16.7 ms |
-|---|---|---|---|---|---|
-| Gare d'Europa | 22.1 | 32.8 | 36.3 | 48.8 | 61% |
-| Odessa Keys | 22.1 | 30.5 | 32.5 | 40.4 | 62% |
-| Sagarmatha | 22.1 | 31.3 | 32.8 | 34.8 | 59% |
-| Porto Kora | 21.9 | 31.8 | 33.6 | 35.3 | 59% |
-| Talons Reach | 21.9 | 30.0 | 31.2 | 33.8 | 61% |
-| Hi-Fumii | 21.9 | 31.4 | 34.7 | 37.0 | 59% |
-| Terramax | 21.8 | 29.7 | 30.8 | 40.6 | 60% |
-| Stanza Inter | 21.7 | 31.1 | 33.1 | 35.0 | 60% |
-| Arridos IV | 21.7 | 29.8 | 31.2 | 33.4 | 59% |
-| Phenitia Park | 21.6 | 29.4 | 30.7 | 39.7 | 59% |
-| Altima VII | 21.5 | 29.9 | 31.3 | 39.3 | 61% |
-| Manor Top | 21.5 | 29.6 | 31.0 | 33.0 | 59% |
-| Prototype 6 | 21.4 | 29.1 | 30.3 | 32.3 | 57% |
-| Mega Mall | 21.4 | 29.8 | 31.3 | 39.8 | 57% |
-| Terminal | 21.3 | 30.5 | 31.9 | 37.0 | 59% |
-| P-Mar Project | 21.1 | 29.1 | 31.2 | 40.0 | 58% |
-| Prototype 3 | 21.0 | 30.3 | 32.0 | 39.5 | 58% |
-| Sampa Run | 20.8 | 28.8 | 30.2 | 40.0 | 57% |
-| Prototype 5 | 20.7 | 27.7 | 29.1 | 31.7 | 57% |
-| Prototype 1 | 19.9 | 26.1 | 27.4 | 36.7 | 58% |
-| Prototype 4 | 19.8 | 25.8 | 26.8 | 36.7 | 58% |
-| Prototype 2 | 19.8 | 25.5 | 26.6 | 27.7 | 58% |
+## Result per track, 60 Hz
 
-On every track, 50.0% of the fields are over 20.0 ms.
+A 60 Hz field has 16.7 ms. Times are in ms per picture.
 
-## The heaviest track: Gare d'Europa
+| Track | Mean | 95% | 99% | Slowest | Pictures over 16.7 ms | Missed vsyncs |
+|---|---|---|---|---|---|---|
+| Sagarmatha | 9.0 | 13.9 | 15.4 | 24.1 | 0.2% | 0 |
+| Porto Kora | 8.8 | 14.3 | 16.2 | 25.3 | 0.7% | 0 |
+| Odessa Keys | 8.7 | 13.8 | 16.0 | 24.3 | 0.5% | 0 |
+| Stanza Inter | 8.6 | 13.9 | 15.7 | 26.0 | 0.4% | 0 |
+| Gare d'Europa | 8.6 | 14.1 | 16.5 | 27.9 | 0.8% | 0 |
+| Arridos IV | 8.5 | 12.8 | 14.1 | 23.4 | 0.0% | 0 |
+| Terramax | 8.4 | 12.4 | 13.6 | 23.8 | 0.0% | 0 |
+| Hi-Fumii | 8.4 | 13.1 | 14.6 | 27.0 | 0.0% | 0 |
+| Prototype 6 | 8.4 | 12.3 | 13.5 | 21.4 | 0.0% | 0 |
+| Manor Top | 8.3 | 13.1 | 15.1 | 24.4 | 0.1% | 0 |
+| Altima VII | 8.3 | 12.7 | 14.1 | 22.8 | 0.0% | 0 |
+| Phenitia Park | 8.3 | 12.3 | 13.6 | 25.4 | 0.0% | 0 |
+| Talons Reach | 8.2 | 12.2 | 13.4 | 21.4 | 0.0% | 0 |
+| Terminal | 8.1 | 13.2 | 14.8 | 24.5 | 0.1% | 0 |
+| Prototype 3 | 8.0 | 13.9 | 15.7 | 24.0 | 0.4% | 0 |
+| Mega Mall | 7.9 | 12.4 | 14.0 | 24.6 | 0.0% | 0 |
+| Sampa Run | 7.9 | 13.0 | 14.5 | 24.1 | 0.0% | 0 |
+| P-Mar Project | 7.8 | 12.0 | 13.8 | 23.5 | 0.0% | 0 |
+| Prototype 5 | 7.5 | 11.2 | 12.5 | 22.3 | 0.0% | 0 |
+| Prototype 1 | 6.6 | 10.2 | 11.6 | 21.2 | 0.0% | 0 |
+| Prototype 4 | 6.4 | 9.9 | 11.0 | 20.9 | 0.0% | 0 |
+| Prototype 2 | 6.3 | 9.7 | 10.8 | 19.3 | 0.0% | 0 |
 
-It has the highest mean, 95%, 99% and slowest field. Times are in ms per field.
+## Gare d'Europa, 60 Hz and 50 Hz
 
-| Subsystem | Mean | Share | Slowest 5% of fields | Field with a new picture | Field without one |
-|---|---|---|---|---|---|
-| Game update | 0.12 | 0.5% | 0.23 | 0.24 | 0.00 |
-| Classic draw | 1.97 | 8.9% | 6.12 | 3.76 | 0.18 |
-| GX | 4.26 | 19.3% | 12.38 | 8.51 | 0.01 |
-| Picture and link copies | 10.45 | 47.3% | 10.45 | 10.45 | 10.45 |
-| SPU | 4.84 | 21.9% | 4.92 | 4.83 | 4.85 |
-| Music | 0.41 | 1.9% | 0.58 | 0.41 | 0.41 |
-| Other | 0.05 | 0.2% | 0.05 | 0.05 | 0.05 |
-| **Total** | **22.10** | | **34.72** | **28.24** | **15.95** |
+It was the heaviest track before WP3-30. On PAL 50 Hz: Mean 9.6 ms, 95% 14.6 ms, 99% 16.8 ms, slowest 27.9 ms, 0 missed vsyncs in 10516 pictures. Before WP3-30, the PAL mean was 22.1 ms and the 95% was 32.8 ms.
 
-The game updates and draws every second field, so heavy and light fields take turns.
+Times are in ms per picture.
 
-## What it shows for WP3-30
+| Subsystem | 60 Hz, mean | 60 Hz, slowest 5% | 50 Hz, mean | 50 Hz, slowest 5% |
+|---|---|---|---|---|
+| Game update | 0.09 | 0.22 | 0.11 | 0.22 |
+| Classic draw | 1.17 | 3.92 | 1.41 | 4.05 |
+| Scene copy and view | 4.21 | 7.41 | 4.27 | 7.68 |
+| GX | 0.01 | 0.02 | 0.01 | 0.02 |
+| Picture and link copies | 0.02 | 0.02 | 0.02 | 0.02 |
+| SPU | 2.69 | 3.32 | 3.24 | 3.29 |
+| Music | 0.34 | 0.57 | 0.41 | 0.53 |
+| Other | 0.11 | 0.27 | 0.13 | 0.28 |
+| **Total** | **8.64** | **15.75** | **9.61** | **16.09** |
 
-1. **Copies, 10.45 ms in every field.** The finished picture goes from VRAM to RGB24 and then to an RGB565 texture (6.08 ms), and through the link's ring buffer (4.37 ms). This also happens when the picture did not change.
-2. **SPU, 4.84 ms in every field.** The software mix costs the same with and without a new picture.
-3. **GX, 8.51 ms in a field with a new picture.** 4.33 ms of it copies the EFB back to VRAM for the scanout. Sending the primitives takes 3.38 ms. Page and palette textures take 0.63 ms, but up to 4.49 ms in one field.
-4. **Classic draw, 3.76 ms in a field with a new picture.**
+## What WP3-30 changed
 
-The slowest field of all (48.8 ms) is a heavy field in which the music worker also took 13.4 ms, when the music started its next track. WP3-31 covers that.
+| Part | Change |
+|---|---|
+| Picture and link copies | The window shows the drawn page straight from its GX texture. The link copies from the writer to the reader, with no ring between. |
+| GX | No copy back to VRAM per picture. CLUTs stay in TMEM. A primitive with the last texture and style skips the checks. |
+| GTE | An exact 32-bit path for projection, used where no overflow is possible. 20 million random cases give the same result as before. |
+| SPU | Voices are mixed in blocks of 64 samples, with a fast path for a steady envelope. The output is the same bit for bit. |
 
-## Open fault: the replay recorder fills MEM1
+## What is left
 
-The profile recordings leave out `LINK_SETTINGS_GAME_MENU`. With it, G stopped after 4092 race fields (82 s) on Porto Kora and Terminal. The flag turns on Ship3out's race replay recorder. It doubles its buffer with `realloc`, MEM1 is too small for that, and `race_replay_motion` in `src/game/game_race_physics.c` aborts. The message of the abort does not reach the log.
-
-Live play sets the same flag since WP3-22, so a live race probably stops there too. That is not tested, and the fault is not fixed.
+The slowest picture is the one in which the music starts its next track. The worker then takes about 13 ms. WP3-31 covers that.

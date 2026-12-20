@@ -8,7 +8,11 @@ ASSETS="${SMOKE_ASSETS:-build/datatool/assets}"
 SPEED="${PROFILE_SPEED:-phantom}"
 JOBS="${PROFILE_JOBS:-4}"
 TIMEOUT="${TIMEOUT:-1500}"
-OUT=build/profile
+case "${PROFILE_VIDEO:-pal}" in
+	pal) E60=False; MODE="PAL 576i"; OUT=build/profile ;;
+	eurgb60) E60=True; MODE="EURGB60 480i"; OUT=build/profile-60 ;;
+	*) printf 'PROFILE FAIL: PROFILE_VIDEO must be pal or eurgb60\n'; exit 2 ;;
+esac
 TRACKS="${*:-porto-kora sampa-run hi-fumii p-mar-project stanza-inter mega-mall manor-top terminal}"
 
 fail() { printf 'PROFILE FAIL: %s\n' "$*"; exit 1; }
@@ -24,9 +28,9 @@ league() {
 }
 
 # `dev 1` gives the ship the autopilot pickup whenever it holds nothing, and the Circle pulses fire it.
-# The settings are live play's without the game menu flag: its replay recorder runs out of MEM1 after 82 s.
+# The settings are live play's.
 recording() { # TRACK LEAGUE
-	echo "session 25172485 0 0 1 0 0 0 0 0 0 0 0"
+	echo "session 159390213 0 0 1 0 0 0 0 0 0 0 0"
 	echo "original 32767 5f5f0001010c010100010010120000000000000000000000000000000000000000000000000000000000000000000000485545504f4e494b00000000504c41594552203200000000"
 	echo "race single-race $2 $SPEED $1 feisar - grid 12 round 1 challenge 0 0 rules 0"
 	echo "seeds 12345678 23456789 3456789a 456789ab 56789abc page 0 pal 0"
@@ -47,10 +51,10 @@ echo "== Wii profile build"
 sh "$ROOT/tools/docker-make.sh" wii WII_PROFILE=1 -j8 > "$ROOT/$OUT/build.log" 2>&1 || fail "build failed (see $OUT/build.log)"
 MSYS_NO_PATHCONV=1 docker build -q -t "$IMAGE" "$(winpath "$ROOT/tools/dolphin_docker")" >/dev/null || fail "Dolphin image build failed"
 
-echo "== Races in Dolphin"
+echo "== Races in Dolphin, $MODE"
 # One CPU core for CPU and GPU makes the emulated times repeat, whatever the load of the PC.
 MSYS_NO_PATHCONV=1 docker run --rm --shm-size=1g -v "$(winpath "$ROOT"):/src" "$IMAGE" bash -c '
-	OUT=/src/$1; ASSETS=/src/$2; JOBS=$3; TIMEOUT=$4; shift 4
+	OUT=/src/$1; ASSETS=/src/$2; JOBS=$3; TIMEOUT=$4; E60=$5; shift 5
 	export MTOOLS_SKIP_CHECK=1
 	truncate -s 1G /tmp/sd.raw
 	mkfs.vfat -F 32 /tmp/sd.raw >/dev/null
@@ -62,7 +66,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=1g -v "$(winpath "$ROOT"):/src" "$
 		exec dolphin-emu-nogui -p headless -u "$U" -C Dolphin.Core.GFXBackend=Null -C Dolphin.Core.CPUThread=False \
 			-C Graphics.Hacks.EFBToTextureEnable=False -C Graphics.Hacks.DeferEFBCopies=False \
 			-C Graphics.Settings.SafeTextureCacheColorSamples=0 -C "Dolphin.DSP.Backend=No Audio Output" \
-			-C Dolphin.Core.FallbackRegion=2 -C SYSCONF.IPL.PGS=False -C SYSCONF.IPL.E60=False "$@" -e /tmp/boot.dol
+			-C Dolphin.Core.FallbackRegion=2 -C SYSCONF.IPL.PGS=False -C SYSCONF.IPL.E60=$E60 "$@" -e /tmp/boot.dol
 	}
 	# Runs until the log has a marker; Dolphin ignores SYSCONF settings on the boot that creates the NAND.
 	watch() { # LOG PATTERN SECONDS PID
@@ -90,9 +94,10 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=1g -v "$(winpath "$ROOT"):/src" "$
 		while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 1; done
 	done
 	wait
-' bash "$OUT" "$ASSETS" "$JOBS" "$TIMEOUT" $TRACKS || fail "Dolphin run failed"
+' bash "$OUT" "$ASSETS" "$JOBS" "$TIMEOUT" "$E60" $TRACKS || fail "Dolphin run failed"
 
 cd "$ROOT"
+for T in $TRACKS; do grep -aq "WIIPOUT3: video $MODE" "$OUT/$T.log" || fail "$T did not run in $MODE"; done
 set --
 for T in $TRACKS; do set -- "$@" "$OUT/$T.log"; done
 python tools/profile_report.py "$@"

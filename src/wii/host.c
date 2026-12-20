@@ -1,6 +1,7 @@
 /* The host core shared by the Wii and the POSIX replay tool. The solo-G
  * replay follows src/main.c for one G: no E, dev, recording or presentation. */
 #include "host.h"
+#include "handoff.h"
 #include "movie_sound.h"
 #include "profile.h"
 
@@ -9,28 +10,28 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../link_pipe.h"
 #include "../../include/wipe/dev.h"
 #include "../../include/wipe/gpu.h"
 #include "../../include/wipe/link.h"
 #include "../../include/wipe/machine_g.h"
+#include "../../include/wipe/scene.h"
 
 #ifdef __wii__
 /* newlib on libogc declares no setenv, but links one. */
 int setenv(const char *name, const char *value, int overwrite);
 #endif
 
-enum { REPORT_FRAMES = 600, SCRATCH_BYTES = 4096, MENU_SETTLE = 20, RACE_MARK_FRAMES = 1200 };
+enum { REPORT_FRAMES = 600, MENU_SETTLE = 20, RACE_MARK_FRAMES = 1200 };
 
 typedef struct {
-    LinkPipe *pipe;
+    Handoff *pipe;
     char *argv[6];
     int status;
 } GameThread;
 
 typedef struct {
     const HostPlatform *platform;
-    LinkPipe *pipe;
+    Handoff *pipe;
     const Demo *demo;
     uint32_t demo_checks;
     DemoCursor cursor;
@@ -52,7 +53,7 @@ typedef struct {
 
 static bool game_transfer(void *context, void *data, size_t bytes, bool writing)
 {
-    return link_pipe_transfer(context, true, data, bytes, writing);
+    return handoff_transfer(context, true, data, bytes, writing);
 }
 
 static void *game_thread(void *arg)
@@ -60,7 +61,7 @@ static void *game_thread(void *arg)
     GameThread *game = arg;
     const MachineLink link = {game->pipe, game_transfer};
     game->status = machine_g_main(6, game->argv, &link);
-    link_pipe_close(game->pipe);
+    handoff_close(game->pipe);
     return NULL;
 }
 
@@ -81,21 +82,27 @@ static void say(Session *s, const char *format, ...)
 
 static bool io(Session *s, void *data, size_t bytes, bool writing)
 {
-    return link_pipe_transfer(s->pipe, false, data, bytes, writing);
+    return handoff_transfer(s->pipe, false, data, bytes, writing);
 }
 
 static bool discard(Session *s, size_t bytes)
 {
-    static uint8_t scratch[SCRATCH_BYTES];
-    while (bytes) {
-        const size_t n = bytes < sizeof scratch ? bytes : sizeof scratch;
-        if (!io(s, scratch, n, false)) return false;
-        bytes -= n;
-    }
-    return true;
+    return io(s, NULL, bytes, false);
 }
 
-/* Reads one reply in the order main.c's receive does. The picture, scene and
+/* The scene section where G built it: the field, which also stands right before its records. */
+static const char *receive_scene(Session *s, const LinkFrame *frame)
+{
+    const size_t records = frame->scene_bytes - sizeof(SceneField);
+    const uint8_t *section = handoff_borrow(s->pipe, sizeof(SceneField));
+    if (section && records) {
+        section = handoff_borrow(s->pipe, records);
+        if (section) section -= sizeof(SceneField);
+    }
+    return section ? s->platform->scene(s->platform->ctx, frame, section, frame->scene_bytes) : "bad scene";
+}
+
+/* Reads one reply in the order main.c's receive does. The picture and
  * menu parts are discarded; the SPU mix and movie sound go to the sound callback when set. */
 static const char *receive_reply(Session *s, LinkFrame *frame)
 {
@@ -129,7 +136,13 @@ static const char *receive_reply(Session *s, LinkFrame *frame)
         !discard(s, (size_t)frame->spu_writes * sizeof(LinkSpuWrite)))
         return "bad SPU writes";
     if (frame->spu_state_bytes > LINK_MAX_SPU_STATE || !discard(s, frame->spu_state_bytes)) return "bad SPU state";
-    if (frame->scene_bytes > LINK_MAX_SCENE || !discard(s, frame->scene_bytes)) return "bad scene";
+    if (frame->scene_bytes > LINK_MAX_SCENE) return "bad scene";
+    if (s->platform->scene && frame->ok && frame->scene_bytes > sizeof(SceneField)) {
+        const char *error = receive_scene(s, frame);
+        if (error) return error;
+    } else if (!discard(s, frame->scene_bytes)) {
+        return "bad scene";
+    }
     if (frame->video == LINK_VIDEO_NEW) {
         const uint32_t pitch = frame->video_pitch;
         if (!frame->rgb24 || !frame->width || !frame->height || pitch < frame->width * 3 || pitch > LINK_MAX_W * 3)
@@ -222,7 +235,13 @@ static const char *exchange(Session *s)
     const Demo *d = s->demo;
     const bool skip = s->platform->skip_picture && !checkpoint_due(s) && s->platform->skip_picture(s->platform->ctx);
     const bool present = s->platform->present != NULL && !skip;
-    LinkAsk ask = {.scene_picture = !skip && (d || present) ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
+    const bool copy = !s->platform->picture_in_place && !skip && (d || present);
+    LinkAsk ask = {.scene_picture = copy ? LINK_PICTURE_RGB : LINK_PICTURE_NONE};
+    /* Scenes only around a race: they would only cost time in the menus and movies. */
+    if (s->platform->scene && (s->last.phase == PHASE_RACE || s->last.phase == PHASE_LINE)) {
+        ask.scene_distance = SCENE_DRAW_CLASSIC;
+        ask.scene_flags = s->platform->scene_flags;
+    }
     LinkPhase phase = (LinkPhase)s->last.phase;
     if (phase == PHASE_RACE && s->part == DEMO_RACE && s->last.frame == s->line_frame) phase = PHASE_ELSEWHERE;
     s->sent_phase = phase;
@@ -240,7 +259,7 @@ static const char *exchange(Session *s)
         ask.early_restart = demo_restart_early(d, s->last.restarts + 1);
         ask.second = demo_race_second(d, s->starts);
         ask.second_restart = demo_restart_second(d, s->last.restarts + 1);
-        ask.scene_flags = s->demo_checks ? LINK_SCENE_RETAIN_PICTURE : 0;
+        if (s->demo_checks) ask.scene_flags |= LINK_SCENE_RETAIN_PICTURE;
         if (race_demo) ask.race_demo = s->entered ? LINK_RACE_BLIND : s->last.ok ? 0 : LINK_RACE_ENTER;
 #ifdef WIIPOUT3_PROFILE
         ask.scene_flags |= LINK_SCENE_PROFILE; /* G installs its phase hooks only when this is set */
@@ -392,7 +411,6 @@ static const char *run_frames(Session *s)
         if (s->demo && demo_over(s->demo, &s->cursor)) return NULL;
         if (!s->demo && (s->last.game_flags & LINK_GAME_EXIT)) return NULL;
         s->platform->frame_wait(s->platform->ctx);
-        profile_field(&s->last);
     }
 }
 
@@ -404,19 +422,20 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     s.settle = -1;
     s.part = DEMO_BOOT;
     *matched = true;
-    s.picture = demo || platform->present ? malloc((size_t)LINK_MAX_W * LINK_MAX_H * 3) : NULL;
+    s.picture = (demo || platform->present) && !platform->picture_in_place ? malloc((size_t)LINK_MAX_W * LINK_MAX_H * 3) : NULL;
     if (demo) {
         if (demo_session(demo) >= 0 && !demo_race_setup(demo)) {
             say(&s, "WIIPOUT3: native recordings are not replayed here\n");
             *matched = false;
             return "native recording";
         }
-        s.demo_checks = demo_check_count(demo);
+        // The checkpoints hash the software rasteriser's pixels, so GX pictures cannot match them.
+        s.demo_checks = platform->picture_in_place ? 0 : demo_check_count(demo);
         if (demo_race_setup(demo)) s.cursor.settings = demo_settings(demo);
     }
     setenv("SHIP3OUT_PADS", demo && demo_pads(demo) == 1 ? "1" : "2", 1);
 
-    s.pipe = link_pipe_create();
+    s.pipe = handoff_create();
     if (!s.pipe) {
         say(&s, "WIIPOUT3: G not started\n");
         return "cannot create the link";
@@ -427,17 +446,17 @@ const char *host_run(const HostPlatform *platform, const char *assets, const Dem
     GameThread game = {.pipe = s.pipe, .argv = {"wiipout3", (char *)assets, dither, "g", "none", "on"}};
     if (!platform->spawn(platform->ctx, game_thread, &game)) {
         say(&s, "WIIPOUT3: G not started\n");
-        link_pipe_destroy(s.pipe);
+        handoff_destroy(s.pipe);
         return "cannot start G";
     }
     const char *error = run_frames(&s);
     if (error) say(&s, "WIIPOUT3: G stopped: %s\n", error);
-    link_pipe_close(s.pipe);
+    handoff_close(s.pipe);
     /* Before join: the G stack is freed there, and mem_report reads it. */
     memory_mark(&s, "end");
     platform->join(platform->ctx);
     if (game.status) say(&s, "[G] exited with status %d\n", game.status);
-    link_pipe_destroy(s.pipe);
+    handoff_destroy(s.pipe);
     if (demo) {
         *matched = !error && summarise(&s);
         say(&s, "WIIPOUT3: replay done\n");

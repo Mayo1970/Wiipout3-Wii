@@ -1,4 +1,4 @@
-/* Portable host for one G machine: runs G on a thread over a LinkPipe, and
+/* Portable host for one G machine: runs G on a thread over a Handoff, and
  * replays a recording the way the desktop window does for a solo G. */
 #ifndef SHIP_WII_HOST_H
 #define SHIP_WII_HOST_H
@@ -31,6 +31,11 @@ typedef struct {
     void (*memory)(void *ctx, const char *phase);
     /* Optional. Shows each field; rgb is NULL unless the field carries a picture. */
     void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb);
+    /* G's picture stays in its VRAM for present to find, so it never crosses the link. */
+    bool picture_in_place;
+    /* Optional. Each race field's scene section (wipe/scene.h), valid during the call. Returns NULL or an error. */
+    const char *(*scene)(void *ctx, const LinkFrame *frame, const uint8_t *section, size_t bytes);
+    uint32_t scene_flags;       /* LINK_SCENE_* for those fields */
     /* Optional. Fills live input; not called during a replay. */
     void (*input)(void *ctx, const LinkFrame *last, LinkAsk *ask);
     /* Optional. Each reply's SPU mix with the movie sound: native s16 stereo at 44.1 kHz, `frames` frames, maybe 0. */

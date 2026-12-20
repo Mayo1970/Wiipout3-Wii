@@ -1,5 +1,5 @@
-/* GX drawing for G's GPU. The EFB caches one VRAM rectangle ("win", the drawing area);
- * RAM VRAM is synced from it before anything reads RAM there, and refreshed into it after writes. */
+/* GX drawing for the PS1 GPU. The EFB caches one VRAM rectangle ("win", the drawing area). A finished
+ * win goes to a "held" texture copy, which the window shows; RAM VRAM gets those pixels only when read. */
 #include "gpu_gx.h"
 
 #ifdef WIIPOUT3_GX
@@ -17,11 +17,14 @@ enum {
     TLUT_RING_BYTES = 128 << 10,
     WINDOWED_SLOTS = 8,
     PAGE_COUNT = 32,
-    TLUT_SLOTS = 16,
+    HELD_COUNT = 2,
+    // TMEM above the texture cache: 512-byte slots for 16-entry CLUTs, 8 KB slots for 256-entry ones.
+    TLUT_TMEM = 0xC0000,
+    TLUT_SETS = 96,
+    TLUT_WAYS = 2,
+    TLUT_SMALL = TLUT_SETS * TLUT_WAYS,
+    TLUT_LARGE = 4,
 };
-
-/* The PS1 samples texel floor(u + 0.5) of the interpolated coordinate. */
-#define UV_BIAS 0.5f
 
 typedef struct {
     int x, y, w, h;
@@ -38,32 +41,45 @@ typedef struct {
     int depth, page, variant, keys;
 } WindowTex;
 
+/* A copy of one win as RGB5A3 tiles, cut to 15 bits as VRAM is. RAM lacks its pixels while it is stale. */
+typedef struct {
+    Rect rect;
+    uint8_t *data;
+    uint32_t sum, age;
+    bool valid, stale;
+} Held;
+
+typedef struct {
+    int x, y, context;
+    uint32_t sum, serial;
+    bool semi, used, opaque, stp;
+} Tlut;
+
+/* One VRAM and the caches built from it: G's own, and the one that Classic draws G's scenes into. */
+typedef struct {
+    uint16_t *vram;
+    // A version per 64x256 VRAM block; caches keep the sum over the blocks they were built from.
+    uint32_t block_ver[32];
+    Rect win;
+    int efb;
+    Held held[HELD_COUNT];
+    PageTex pages[3][PAGE_COUNT][2];
+    WindowTex windowed[WINDOWED_SLOTS];
+    int windowed_next;
+} Context;
+
 enum { EFB_NONE, EFB_CLEAN, EFB_DIRTY };
 enum { TEX_NONE, TEX_MODULATE, TEX_RAW };
 /* CUTOUT drops texel colour 0; SOLID and BLEND split a semi-transparent texture by its STP bit. */
 enum { PASS_OPAQUE, PASS_CUTOUT, PASS_SOLID, PASS_BLEND };
 
-static uint16_t *vram;
-static uint8_t *vram_hi;
-static int colour_mode;
+static Context contexts[GPU_GX_CONTEXTS], *cx = contexts;
 static bool ready, failed, owned, pending, staging_busy;
+static lwp_t owner = LWP_THREAD_NULL;
 static uint8_t *pool_at, *pool_end;
-static uint8_t *saved, *staging, *tlut_ring;
+static uint8_t *staging, *tlut_ring;
 static size_t tlut_at;
-static uint8_t expand[32];
-
-/* A version per 64x256 VRAM block; caches keep the sum over the blocks they were built from. */
-static uint32_t block_ver[32];
-
-static Rect win;
-static int efb = EFB_NONE;
-static Rect saved_rect;
-static uint32_t saved_sum;
-static bool saved_valid;
-
-static PageTex pages[3][PAGE_COUNT][2];
-static WindowTex windowed[WINDOWED_SLOTS];
-static int windowed_next;
+static uint32_t ages;
 
 static GXTexObj dither_tex;
 static uint8_t dither_texels[64] __attribute__((aligned(32)));
@@ -72,19 +88,36 @@ static int pipe_key = -1;
 static Rect scissor;
 static const void *bound_data;
 static int bound_slot = -1;
-static int tlut_x = -1, tlut_y, tlut_entries, tlut_variant, tlut_slot, next_slot;
-static uint32_t tlut_sum;
-static bool tlut_opaque, tlut_stp;
+/* Whether the bound texture is a held copy: it has no alpha, so its black texels are found by colour. */
+static bool screen;
+/* The area of the last prepare, while nothing changed the EFB, the scissor or the thread since. */
+static bool armed;
+static GxArea armed_area;
+/* Goes up when any cached texture can be out of date. */
+static uint32_t epoch = 1;
 
-void gpu_gx_vram(uint16_t *pixels, uint8_t *hi)
+/* Recent styles and the textures they bind, so that a primitive need not check every block version. */
+typedef struct {
+    uint32_t page, window, clut, epoch, serial;
+    void *data;
+    int16_t slot;
+    bool opaque, stp;
+} Bound;
+enum { BOUND_COUNT = 128 };
+static Bound bounds[BOUND_COUNT];
+static Tlut tluts[TLUT_SMALL + TLUT_LARGE];
+static uint8_t tlut_next[TLUT_SETS], tlut_large_next;
+static GXTlutRegion tlut_regions[TLUT_SMALL + TLUT_LARGE];
+
+void gpu_gx_vram(int context, uint16_t *pixels)
 {
-    vram = pixels;
-    vram_hi = hi;
+    contexts[context].vram = pixels;
 }
 
 void gpu_gx_colour(int mode)
 {
-    colour_mode = mode;
+    // The held copies have 15 bits, so the 24-bit display shadow needs the software path.
+    if (mode == COLOUR_TRUE) failed = true;
 }
 
 static bool empty(Rect r)
@@ -144,15 +177,16 @@ static int split(int x, int y, int w, int h, Rect out[4])
 static void bump(Rect r)
 {
     if (empty(r)) return;
+    epoch++;
     for (int by = r.y / 256; by <= (r.y + r.h - 1) / 256; by++)
-        for (int bx = r.x / 64; bx <= (r.x + r.w - 1) / 64; bx++) block_ver[by * 16 + bx]++;
+        for (int bx = r.x / 64; bx <= (r.x + r.w - 1) / 64; bx++) cx->block_ver[by * 16 + bx]++;
 }
 
 static uint32_t rect_sum(Rect r)
 {
     uint32_t sum = 0;
     for (int by = r.y / 256; by <= (r.y + r.h - 1) / 256; by++)
-        for (int bx = r.x / 64; bx <= (r.x + r.w - 1) / 64; bx++) sum += block_ver[by * 16 + bx];
+        for (int bx = r.x / 64; bx <= (r.x + r.w - 1) / 64; bx++) sum += cx->block_ver[by * 16 + bx];
     return sum;
 }
 
@@ -161,7 +195,7 @@ static uint32_t run_sum(int x, int y, int columns)
 {
     uint32_t sum = 0;
     const int first = x / 64, last = (x + columns - 1) / 64;
-    for (int bx = first; bx <= last; bx++) sum += block_ver[(y / 256) * 16 + (bx & 15)];
+    for (int bx = first; bx <= last; bx++) sum += cx->block_ver[(y / 256) * 16 + (bx & 15)];
     return sum;
 }
 
@@ -184,10 +218,15 @@ static void drain(void)
     staging_busy = false;
 }
 
+static GXTlutRegion *tlut_region(u32 name)
+{
+    return &tlut_regions[name];
+}
+
 static bool init(void)
 {
     if (ready) return true;
-    if (failed || !vram) return false;
+    if (failed || !cx->vram) return false;
     uint8_t *lo = (uint8_t *)(((uintptr_t)SYS_GetArena2Lo() + 31) & ~(uintptr_t)31);
     uint8_t *hi = SYS_GetArena2Hi();
     if (hi - lo < POOL_BYTES) {
@@ -198,10 +237,14 @@ static bool init(void)
     SYS_SetArena2Lo(lo + POOL_BYTES);
     pool_at = lo;
     pool_end = lo + POOL_BYTES;
-    saved = take(EFB_W * EFB_H * 4);
-    staging = take(EFB_W * EFB_H * 4);
+    for (int c = 0; c < GPU_GX_CONTEXTS; c++)
+        for (int i = 0; i < HELD_COUNT; i++) contexts[c].held[i].data = take(EFB_W * EFB_H * 2);
+    staging = take(EFB_W * EFB_H * 2);
     tlut_ring = take(TLUT_RING_BYTES);
-    for (int v = 0; v < 32; v++) expand[v] = (uint8_t)((v * 527 + 23) >> 6);
+    for (int i = 0; i < TLUT_SMALL + TLUT_LARGE; i++)
+        GX_InitTlutRegion(&tlut_regions[i], TLUT_TMEM + (i < TLUT_SMALL ? i * 512 : TLUT_SMALL * 512 + (i - TLUT_SMALL) * 8192),
+                          i < TLUT_SMALL ? GX_TLUT_16 : GX_TLUT_256);
+    GX_SetTlutRegionCallback(tlut_region);
     // The PS1's ordered dither plus 4, as I8 tiles of 8x4 texels; the TEV subtracts the 4 again.
     static const int8_t pattern[4][4] = {{-4, 0, -3, 1}, {2, -2, 3, -1}, {-3, 1, -4, 0}, {3, -1, 2, -2}};
     for (int y = 0; y < 8; y++)
@@ -214,13 +257,24 @@ static bool init(void)
     return true;
 }
 
-/* G's GX state; the window sets its own each field, so G sets this again after gpu_gx_yield. */
+void gpu_gx_take(void)
+{
+    const lwp_t self = LWP_GetSelf();
+    if (owner == self) return;
+    // The last thread's watermark suspend must end (FIFO empty) before this one takes GX,
+    // or the resume goes to this thread and the last one never runs.
+    if (owner != LWP_THREAD_NULL) drain();
+    GX_SetCurrentGXThread();
+    owner = self;
+}
+
+/* The VRAM path's GX state; the window sets its own each field, so this is set again after gpu_gx_yield. */
 static void claim(void)
 {
-    if (owned) return;
+    if (owned && owner == LWP_GetSelf()) return;
     owned = true;
-    // The FIFO's high watermark suspends the GX thread; it must be the one writing, or the FIFO overflows.
-    GX_SetCurrentGXThread();
+    armed = false;
+    gpu_gx_take();
     pipe_key = -1;
     scissor = (Rect){-1, -1, 0, 0};
     bound_data = NULL;
@@ -233,6 +287,11 @@ static void claim(void)
     Mtx identity;
     guMtxIdentity(identity);
     GX_LoadPosMtxImm(identity, GX_PNMTX0);
+    // TEX1 is the position / 8 on the 8x8 repeating dither map.
+    Mtx eighth;
+    guMtxScale(eighth, 1.0f / 8, 1.0f / 8, 1);
+    GX_LoadTexMtxImm(eighth, GX_TEXMTX0, GX_MTX2x4);
+    screen = false;
     GX_SetCurrentMtx(GX_PNMTX0);
     GX_SetCullMode(GX_CULL_NONE);
     GX_SetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
@@ -244,16 +303,14 @@ static void claim(void)
     GX_SetChanCtrl(GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE);
     GX_SetNumTexGens(2);
     GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
-    GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_TEX1, GX_IDENTITY);
+    GX_SetTexCoordGen(GX_TEXCOORD1, GX_TG_MTX2x4, GX_TG_POS, GX_TEXMTX0);
     GX_ClearVtxDesc();
     GX_SetVtxDesc(GX_VA_POS, GX_DIRECT);
     GX_SetVtxDesc(GX_VA_CLR0, GX_DIRECT);
     GX_SetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-    GX_SetVtxDesc(GX_VA_TEX1, GX_DIRECT);
-    GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XY, GX_F32, 0);
+    GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XY, GX_S16, 1);
     GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
-    GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
-    GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX1, GX_TEX_ST, GX_F32, 0);
+    GX_SetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_U16, 9);
     // K0: the dither offset and blend mode 0's half; K1: mode 3's quarter and the STP alpha scale.
     GX_SetTevKColor(GX_KCOLOR0, (GXColor){4, 4, 4, 128});
     GX_SetTevKColor(GX_KCOLOR1, (GXColor){64, 64, 64, 224});
@@ -264,7 +321,7 @@ static void set_scissor(Rect r)
 {
     if (same(r, scissor)) return;
     scissor = r;
-    GX_SetScissor(r.x - win.x, r.y - win.y, r.w, r.h);
+    GX_SetScissor(r.x - cx->win.x, r.y - cx->win.y, r.w, r.h);
 }
 
 static void pass_through(u8 stage)
@@ -275,13 +332,16 @@ static void pass_through(u8 stage)
 
 static void set_pipe(int tex, int pass, int blend, bool dither)
 {
-    const int key = tex | pass << 2 | blend << 4 | dither << 6;
+    const bool keyed = tex && screen;
+    const int key = tex | pass << 2 | blend << 4 | dither << 6 | keyed << 7;
     if (key == pipe_key) return;
     pipe_key = key;
     const bool blended = pass == PASS_BLEND;
     GX_SetTevOrder(GX_TEVSTAGE0, tex ? GX_TEXCOORD0 : GX_TEXCOORDNULL, tex ? GX_TEXMAP0 : GX_TEXMAP_NULL, GX_COLOR0A0);
     if (tex == TEX_MODULATE)
         GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_RASC, GX_CC_ZERO);
+    else if (keyed)
+        GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_TEXC, GX_CC_ONE, GX_CC_ZERO);
     else
         GX_SetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, tex ? GX_CC_TEXC : GX_CC_RASC);
     // The PS1 modulates by colour / 128.
@@ -298,6 +358,11 @@ static void set_pipe(int tex, int pass, int blend, bool dither)
         GX_SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
     }
     GX_SetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    if (keyed) {
+        // Colour inputs a and b are zero and the texel, so black gets the texture's alpha and the rest 0.
+        GX_SetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA, GX_CA_ZERO);
+        GX_SetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_COMP_BGR24_EQ, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+    }
     u8 stage = GX_TEVSTAGE1;
     if (dither) {
         GX_SetTevOrder(stage, GX_TEXCOORD1, GX_TEXMAP1, GX_COLORNULL);
@@ -318,7 +383,9 @@ static void set_pipe(int tex, int pass, int blend, bool dither)
         pass_through(stage++);
     }
     GX_SetNumTevStages(stage);
-    if (pass == PASS_CUTOUT || (blended && tex))
+    if (keyed)
+        GX_SetAlphaCompare(GX_LESS, 128, GX_AOP_AND, GX_ALWAYS, 0);
+    else if (pass == PASS_CUTOUT || (blended && tex))
         GX_SetAlphaCompare(GX_GREATER, 0, GX_AOP_AND, blended ? GX_LESS : GX_ALWAYS, 200);
     else if (pass == PASS_SOLID)
         GX_SetAlphaCompare(GX_GREATER, 200, GX_AOP_AND, GX_ALWAYS, 0);
@@ -334,160 +401,206 @@ static void set_pipe(int tex, int pass, int blend, bool dither)
         GX_SetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ONE, GX_LO_CLEAR);
 }
 
-/* One vertex in EFB pixels. TEX1 is the position / 8 on the 8x8 repeating dither map. */
-static inline void vertex(float x, float y, uint8_t r, uint8_t g, uint8_t b, float s, float t)
+/* One vertex: x and y in half EFB pixels, s and t in 512ths of the texture. */
+static inline void vertex(int x, int y, uint32_t rgba, uint32_t s, uint32_t t)
 {
-    GX_Position2f32(x, y);
-    GX_Color4u8(r, g, b, 255);
-    GX_TexCoord2f32(s, t);
-    GX_TexCoord2f32(x * (1.0f / 8), y * (1.0f / 8));
+    wgPipe->U32 = (uint32_t)x << 16 | (y & 0xFFFF);
+    wgPipe->U32 = rgba;
+    wgPipe->U32 = s << 16 | t;
 }
 
-/* RAM VRAM to RGBA8 tiles, r.w x r.h texels. */
-static void to_texture(uint8_t *out, Rect r)
+/* RAM VRAM to opaque RGB5A3 tiles, r.w x r.h texels with r.w a multiple of 4. */
+static void to_texture(uint16_t *out, Rect r)
 {
     const ProfileSlot slot = profile_enter(PROFILE_GX_COPY);
-    const int tiles = (r.w + 3) >> 2;
-    for (int y = 0; y < r.h; y++) {
-        const int line = (r.y + y) * VRAM_W + r.x;
-        for (int x = 0; x < r.w; x++) {
-            uint8_t *t = out + (((y >> 2) * tiles + (x >> 2)) << 6) + (((y & 3) << 2) + (x & 3)) * 2;
-            const int i = line + x;
-            t[0] = 0xFF;
-            if (colour_mode == COLOUR_TRUE) {
-                t[1] = vram_hi[i * 3];
-                t[32] = vram_hi[i * 3 + 1];
-                t[33] = vram_hi[i * 3 + 2];
-            } else {
-                const unsigned p = vram[i];
-                t[1] = expand[p & 31];
-                t[32] = expand[(p >> 5) & 31];
-                t[33] = expand[(p >> 10) & 31];
-            }
+    const uint16_t *start = out;
+    for (int y = 0; y < r.h; y += 4)
+        for (int x = 0; x < r.w; x += 4) {
+            const uint16_t *in = cx->vram + (r.y + y) * VRAM_W + r.x + x;
+            for (int row = 0; row < 4; row++, in += VRAM_W)
+                for (int i = 0; i < 4; i++) {
+                    const unsigned p = y + row < r.h ? in[i] : 0;
+                    *out++ = (uint16_t)(0x8000 | (p & 31) << 10 | (p & 0x3E0) | ((p >> 10) & 31));
+                }
         }
-    }
-    DCFlushRange(out, (size_t)tiles * ((r.h + 3) >> 2) * 64);
+    DCFlushRange((void *)start, (size_t)(out - start) * 2);
     GX_InvalidateTexAll();
     profile_enter(slot);
+}
+
+/* Texture coordinates are 256ths of a page; a held copy has its own size, and the page starts inside it. */
+static void map_texture(const Held *held, int x, int y)
+{
+    if (held) {
+        Mtx page;
+        guMtxScale(page, 256.0f / held->rect.w, 256.0f / held->rect.h, 1);
+        page[0][3] = (float)(x - held->rect.x) / held->rect.w;
+        page[1][3] = (float)(y - held->rect.y) / held->rect.h;
+        GX_LoadTexMtxImm(page, GX_TEXMTX1, GX_MTX2x4);
+    }
+    if (screen == (held != NULL)) return;
+    screen = held != NULL;
+    GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, screen ? GX_TEXMTX1 : GX_IDENTITY);
 }
 
 static void draw_texture(void *data, Rect r)
 {
     GXTexObj t;
-    GX_InitTexObj(&t, data, r.w, r.h, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GX_InitTexObj(&t, data, r.w, r.h, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
     GX_InitTexObjLOD(&t, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
     GX_LoadTexObj(&t, GX_TEXMAP0);
     bound_data = NULL;
+    armed = false;
+    map_texture(NULL, 0, 0);
     set_pipe(TEX_RAW, PASS_OPAQUE, 0, false);
     set_scissor(r);
-    const float x0 = r.x - win.x, y0 = r.y - win.y, x1 = x0 + r.w, y1 = y0 + r.h;
+    const int x0 = (r.x - cx->win.x) * 2, y0 = (r.y - cx->win.y) * 2, x1 = x0 + r.w * 2, y1 = y0 + r.h * 2;
     GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
-    vertex(x0, y0, 255, 255, 255, 0, 0);
-    vertex(x1, y0, 255, 255, 255, 1, 0);
-    vertex(x0, y1, 255, 255, 255, 0, 1);
-    vertex(x1, y1, 255, 255, 255, 1, 1);
+    vertex(x0, y0, UINT32_MAX, 0, 0);
+    vertex(x1, y0, UINT32_MAX, 512, 0);
+    vertex(x0, y1, UINT32_MAX, 0, 512);
+    vertex(x1, y1, UINT32_MAX, 512, 512);
     GX_End();
     pending = true;
 }
 
-/* RAM pixels of r (inside win) into the EFB. */
-static void put_rect(Rect r)
+static bool overlap(Rect a, Rect b)
 {
+    return !empty(cross(a, b));
+}
+
+/* A held copy's pixels under r to RAM. A pixel whose colour did not change keeps its mask bit. */
+static void resolve(Held *h, Rect r)
+{
+    r = cross(r, h->rect);
+    if (empty(r)) return;
+    if (pending) drain();
+    const ProfileSlot slot = profile_enter(PROFILE_GX_COPY);
+    const int tiles = h->rect.w >> 2, x0 = r.x - h->rect.x, y0 = r.y - h->rect.y;
+    const size_t line = (size_t)tiles * 32;
+    DCInvalidateRange(h->data + (y0 >> 2) * line, (((y0 + r.h + 3) >> 2) - (y0 >> 2)) * line);
+    for (int y = y0; y < y0 + r.h; y++) {
+        const uint16_t *in = (const uint16_t *)(h->data + (y >> 2) * line) + (y & 3) * 4;
+        uint16_t *out = cx->vram + (h->rect.y + y) * VRAM_W + h->rect.x;
+        for (int x = x0; x < x0 + r.w; x++) {
+            const unsigned t = in[(x >> 2) * 16 + (x & 3)];
+            const uint16_t p = (uint16_t)(((t >> 10) & 31) | (t & 0x3E0) | (t & 31) << 10);
+            if ((out[x] & 0x7FFF) != p) out[x] = p;
+        }
+    }
+    if (same(r, h->rect)) h->stale = false;
+    profile_enter(slot);
+}
+
+/* The slot for a copy of win: its last one, else a free one, else the oldest. */
+static Held *held_slot(void)
+{
+    Held *best = NULL;
+    for (int i = 0; i < HELD_COUNT; i++) {
+        Held *h = &cx->held[i];
+        if (h->valid && same(h->rect, cx->win)) return h;
+        if (!best || (best->valid && (!h->valid || h->age < best->age))) best = h;
+    }
+    if (best->valid && best->stale) resolve(best, best->rect);
+    return best;
+}
+
+/* Copies the drawn win to its held texture. The GPU does it in order, so nothing waits. */
+static void flush_efb(void)
+{
+    if (cx->efb != EFB_DIRTY) return;
     claim();
-    if (staging_busy) drain();
-    to_texture(staging, r);
-    draw_texture(staging, r);
-    staging_busy = true;
+    Held *h = held_slot();
+    for (int i = 0; i < HELD_COUNT; i++) {
+        Held *other = &cx->held[i];
+        if (other == h || !other->valid || !overlap(other->rect, cx->win)) continue;
+        if (other->stale) resolve(other, other->rect);
+        other->valid = false;
+    }
+    GX_SetTexCopySrc(0, 0, cx->win.w, cx->win.h);
+    GX_SetTexCopyDst(cx->win.w, cx->win.h, GX_TF_RGB5A3, GX_FALSE);
+    GX_CopyTex(h->data, GX_FALSE);
+    GX_PixModeSync();
+    GX_InvalidateTexAll();
+    pending = true;
+    bump(cx->win);
+    h->rect = cx->win;
+    h->sum = rect_sum(cx->win);
+    h->age = ++ages;
+    h->valid = h->stale = true;
+    cx->efb = EFB_CLEAN;
+}
+
+/* Brings RAM up to date under r, which must not wrap. */
+static void sync_rect(Rect r)
+{
+    if (cx->efb == EFB_DIRTY && overlap(r, cx->win)) flush_efb();
+    for (int i = 0; i < HELD_COUNT; i++)
+        if (cx->held[i].valid && cx->held[i].stale) resolve(&cx->held[i], r);
+}
+
+/* Before RAM changes under r: a stale copy there would overwrite the new pixels later. */
+static void before_write(Rect r)
+{
+    if (cx->efb == EFB_DIRTY && overlap(r, cx->win)) flush_efb();
+    for (int i = 0; i < HELD_COUNT; i++) {
+        Held *h = &cx->held[i];
+        if (!h->valid || !h->stale || !overlap(r, h->rect)) continue;
+        if (contains(r, h->rect)) h->valid = h->stale = false;
+        else resolve(h, h->rect);
+    }
 }
 
 static void load_win(void)
 {
     claim();
-    if (saved_valid && same(saved_rect, win) && saved_sum == rect_sum(win))
-        draw_texture(saved, win);
-    else
-        put_rect(win);
-    efb = EFB_CLEAN;
-}
-
-/* An EFB copy (RGBA8 tiles of r) to RAM. A pixel whose colour did not change keeps its mask bit. */
-static void store_back(const uint8_t *in, Rect r)
-{
-    const ProfileSlot slot = profile_enter(PROFILE_GX_COPY);
-    const int tiles = r.w >> 2;
-    const bool true_colour = colour_mode == COLOUR_TRUE;
-    for (int y = 0; y < r.h; y++) {
-        const int line = (r.y + y) * VRAM_W + r.x;
-        for (int x = 0; x < r.w; x++) {
-            const uint8_t *t = in + (((y >> 2) * tiles + (x >> 2)) << 6) + (((y & 3) << 2) + (x & 3)) * 2;
-            const int i = line + x;
-            const uint16_t p = (uint16_t)((t[1] >> 3) | (t[32] >> 3) << 5 | (t[33] >> 3) << 10);
-            if ((vram[i] & 0x7FFF) != p) vram[i] = p;
-            if (true_colour) {
-                vram_hi[i * 3] = t[1];
-                vram_hi[i * 3 + 1] = t[32];
-                vram_hi[i * 3 + 2] = t[33];
-            }
-        }
+    cx->efb = EFB_CLEAN;
+    for (int i = 0; i < HELD_COUNT; i++) {
+        Held *h = &cx->held[i];
+        if (!h->valid || !same(h->rect, cx->win) || h->sum != rect_sum(cx->win)) continue;
+        draw_texture(h->data, cx->win);
+        return;
     }
-    profile_enter(slot);
-}
-
-/* r must not wrap. Copying all of win also keeps the copy for reloading the EFB. */
-static void sync_rect(Rect r)
-{
-    if (efb != EFB_DIRTY) return;
-    Rect part = cross(r, win);
-    if (empty(part)) return;
-    part = align4(part, win);
-    const bool full = same(part, win);
-    uint8_t *buffer = full ? saved : staging;
-    claim();
-    GX_SetTexCopySrc(part.x - win.x, part.y - win.y, part.w, part.h);
-    GX_SetTexCopyDst(part.w, part.h, GX_TF_RGBA8, GX_FALSE);
-    GX_CopyTex(buffer, GX_FALSE);
-    GX_PixModeSync();
-    drain();
-    DCInvalidateRange(buffer, (size_t)part.w * part.h * 4);
-    GX_InvalidateTexAll();
-    store_back(buffer, part);
-    bump(part);
-    if (full) {
-        saved_rect = win;
-        saved_sum = rect_sum(win);
-        saved_valid = true;
-        efb = EFB_CLEAN;
-    }
+    sync_rect(cx->win);
+    if (staging_busy) drain();
+    to_texture((uint16_t *)staging, cx->win);
+    draw_texture(staging, cx->win);
+    staging_busy = true;
 }
 
 /* The EFB holds nothing of the new win yet; the scissor is relative to win, so it is set again. */
 static void move_win(Rect next)
 {
-    if (efb == EFB_DIRTY) sync_rect(win);
-    win = next;
-    efb = EFB_NONE;
+    flush_efb();
+    cx->win = next;
+    cx->efb = EFB_NONE;
+    armed = false;
+    epoch++;
     scissor = (Rect){-1, -1, 0, 0};
 }
 
-/* Makes win hold the area, loading the EFB from RAM if it holds something else. */
+/* Makes win hold the area, loading the EFB if it holds something else. */
 static bool use_area(Rect area)
 {
-    if (!contains(win, area)) {
+    if (!contains(cx->win, area)) {
         const Rect next = align4(area, (Rect){0, 0, VRAM_W, VRAM_H});
         if (next.w > EFB_W || next.h > EFB_H) return false;
         move_win(next);
     }
     claim();
-    if (efb == EFB_NONE) load_win();
+    if (cx->efb == EFB_NONE) load_win();
     return true;
 }
 
 static bool prepare(const GxArea *a)
 {
+    if (armed && !memcmp(a, &armed_area, sizeof *a)) return true;
     const Rect area = area_rect(a);
     if (a->mask_check || empty(area) || !init()) return false;
     if (!use_area(area)) return false;
     set_scissor(area);
+    armed = true;
+    armed_area = *a;
     return true;
 }
 
@@ -514,7 +627,7 @@ static void build_page(PageTex *t, int depth, int px, int py, int variant, const
             for (int tx = 0; tx < 32; tx++)
                 for (int r = 0; r < 8; r++) {
                     const int v = ((ty * 8 + r) & vk) | vs;
-                    const uint16_t *row = vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
+                    const uint16_t *row = cx->vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
                     if (plain) {
                         const unsigned h0 = row[(px + tx * 2) & (VRAM_W - 1)], h1 = row[(px + tx * 2 + 1) & (VRAM_W - 1)];
                         *out++ = (uint8_t)((h0 & 15) << 4 | ((h0 >> 4) & 15));
@@ -536,7 +649,7 @@ static void build_page(PageTex *t, int depth, int px, int py, int variant, const
             for (int tx = 0; tx < 32; tx++)
                 for (int r = 0; r < 4; r++) {
                     const int v = ((ty * 4 + r) & vk) | vs;
-                    const uint16_t *row = vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
+                    const uint16_t *row = cx->vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
                     for (int i = 0; i < 8; i++) {
                         const int u = ((tx * 8 + i) & uk) | us;
                         *out++ = (uint8_t)(row[(px + (u >> 1)) & (VRAM_W - 1)] >> ((u & 1) * 8));
@@ -549,7 +662,7 @@ static void build_page(PageTex *t, int depth, int px, int py, int variant, const
             for (int tx = 0; tx < 64; tx++)
                 for (int r = 0; r < 4; r++) {
                     const int v = ((ty * 4 + r) & vk) | vs;
-                    const uint16_t *row = vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
+                    const uint16_t *row = cx->vram + ((py + v) & (VRAM_H - 1)) * VRAM_W;
                     for (int i = 0; i < 4; i++) {
                         const unsigned p = row[(px + (((tx * 4 + i) & uk) | us)) & (VRAM_W - 1)];
                         *texel++ = to_rgb5a3(p, variant);
@@ -574,31 +687,35 @@ static PageTex *get_page(const GxStyle *s, bool semi)
     const uint32_t sum = run_sum(s->page_x, s->page_y, 64 << depth);
     PageTex *t;
     if (keys == (0xFF | 0xFF << 16)) {
-        t = &pages[depth][page][variant];
+        t = &cx->pages[depth][page][variant];
     } else {
         WindowTex *w = NULL;
         for (int i = 0; i < WINDOWED_SLOTS && !w; i++) {
-            WindowTex *c = &windowed[i];
+            WindowTex *c = &cx->windowed[i];
             if (c->tex.data && c->depth == depth && c->page == page && c->variant == variant && c->keys == keys) w = c;
         }
         if (!w) {
-            w = &windowed[windowed_next++ % WINDOWED_SLOTS];
+            w = &cx->windowed[cx->windowed_next++ % WINDOWED_SLOTS];
             w->depth = depth;
             w->page = page;
             w->variant = variant;
             w->keys = keys;
             w->tex.sum = ~sum;
+            epoch++;
         }
         t = &w->tex;
     }
     if (t->data && t->sum == sum) return t;
     if (!t->data) {
         // Window slots change depth, so they get the largest size.
-        t->data = take(t == &pages[depth][page][variant] ? page_bytes[depth] : page_bytes[2]);
+        t->data = take(t == &cx->pages[depth][page][variant] ? page_bytes[depth] : page_bytes[2]);
         if (!t->data) return NULL;
     } else if (pending) {
         drain();
     }
+    const int columns = 64 << depth, split_at = VRAM_W - s->page_x;
+    sync_rect((Rect){s->page_x, s->page_y, columns < split_at ? columns : split_at, 256});
+    if (columns > split_at) sync_rect((Rect){0, s->page_y, columns - split_at, 256});
     build_page(t, depth, s->page_x, s->page_y, variant, s);
     t->sum = sum;
     DCFlushRange(t->data, page_bytes[depth]);
@@ -607,11 +724,22 @@ static PageTex *get_page(const GxStyle *s, bool semi)
     return t;
 }
 
-/* The CLUT as a TLUT in the next TMEM slot, unless the last one loaded is the same. */
-static void load_tlut(int x, int y, int entries, bool semi)
+/* The CLUT in TMEM, loaded only when no slot has it. Returns its slot. */
+static int load_tlut(int x, int y, int entries, bool semi)
 {
     const uint32_t sum = run_sum(x, y, entries);
-    if (x == tlut_x && y == tlut_y && entries == tlut_entries && semi == tlut_variant && sum == tlut_sum) return;
+    const int context = (int)(cx - contexts);
+    const unsigned set = ((unsigned)x >> 4 ^ (unsigned)y * 5 ^ (unsigned)semi * 37) % TLUT_SETS;
+    const int first = entries == 16 ? (int)set * TLUT_WAYS : TLUT_SMALL, ways = entries == 16 ? TLUT_WAYS : TLUT_LARGE;
+    int slot = -1;
+    for (int i = first; i < first + ways; i++) {
+        const Tlut *t = &tluts[i];
+        if (!t->used || t->x != x || t->y != y || t->semi != semi || t->context != context) continue;
+        if (t->sum == sum) return i;
+        slot = i;
+    }
+    if (slot < 0) slot = first + (entries == 16 ? tlut_next[set]++ : tlut_large_next++) % ways;
+    sync_rect((Rect){x, y, entries < VRAM_W - x ? entries : VRAM_W - x, 1});
     const size_t bytes = (size_t)entries * 2;
     if (tlut_at + bytes > TLUT_RING_BYTES) {
         if (pending) drain();
@@ -619,73 +747,128 @@ static void load_tlut(int x, int y, int entries, bool semi)
     }
     uint16_t *out = (uint16_t *)(tlut_ring + tlut_at);
     tlut_at += bytes;
-    const uint16_t *row = vram + y * VRAM_W;
-    tlut_opaque = tlut_stp = false;
-    const ProfileSlot slot = profile_enter(PROFILE_GX_TEXTURE);
+    const uint16_t *row = cx->vram + y * VRAM_W;
+    Tlut *t = &tluts[slot];
+    *t = (Tlut){.x = x, .y = y, .context = context, .sum = sum, .serial = t->serial + 1, .semi = semi, .used = true};
+    const ProfileSlot profile = profile_enter(PROFILE_GX_TEXTURE);
     for (int i = 0; i < entries; i++) {
         const unsigned p = row[(x + i) & (VRAM_W - 1)];
         out[i] = to_rgb5a3(p, semi);
         if (p) {
-            if (p & 0x8000) tlut_stp = true;
-            else tlut_opaque = true;
+            if (p & 0x8000) t->stp = true;
+            else t->opaque = true;
         }
     }
-    profile_enter(slot);
+    profile_enter(profile);
     DCFlushRange(out, bytes);
     GXTlutObj tlut;
     GX_InitTlutObj(&tlut, out, GX_TL_RGB5A3, entries);
-    tlut_slot = next_slot++ % TLUT_SLOTS;
-    GX_LoadTlut(&tlut, GX_TLUT0 + tlut_slot);
-    tlut_x = x;
-    tlut_y = y;
-    tlut_entries = entries;
-    tlut_variant = semi;
-    tlut_sum = sum;
+    GX_LoadTlut(&tlut, (u32)slot);
+    pending = true;
+    if (bound_slot == slot) bound_data = NULL;
+    return slot;
+}
+
+/* The held copy that has a whole 15-bit page, for tracks whose big screens show the last picture. */
+static const Held *held_page(const GxStyle *s)
+{
+    const Rect page = {s->page_x, s->page_y, 256, 256};
+    if (s->depth < 2 || s->u_keep != 0xFF || s->u_set || s->v_keep != 0xFF || s->v_set) return NULL;
+    for (int i = 0; i < HELD_COUNT; i++) {
+        const Held *h = &cx->held[i];
+        if (h->valid && contains(h->rect, page) && h->sum == rect_sum(h->rect)) return h;
+    }
+    return NULL;
+}
+
+static void bind_held(const Held *h, const GxStyle *s)
+{
+    if (screen && bound_data == h->data) {
+        map_texture(h, s->page_x, s->page_y);
+        return;
+    }
+    GXTexObj obj;
+    GX_InitTexObj(&obj, h->data, h->rect.w, h->rect.h, GX_TF_RGB5A3, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GX_InitTexObjLOD(&obj, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    GX_LoadTexObj(&obj, GX_TEXMAP0);
+    map_texture(h, s->page_x, s->page_y);
+    bound_data = h->data;
+    bound_slot = -1;
+}
+
+static void load_texture(void *data, int depth, int slot)
+{
+    map_texture(NULL, 0, 0);
+    if (data == bound_data && slot == bound_slot) return;
+    GXTexObj obj;
+    if (depth < 2)
+        GX_InitTexObjCI(&obj, data, 256, 256, depth ? GX_TF_CI8 : GX_TF_CI4, GX_REPEAT, GX_REPEAT, GX_FALSE, (u32)slot);
+    else
+        GX_InitTexObj(&obj, data, 256, 256, GX_TF_RGB5A3, GX_REPEAT, GX_REPEAT, GX_FALSE);
+    GX_InitTexObjLOD(&obj, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
+    GX_LoadTexObj(&obj, GX_TEXMAP0);
+    bound_data = data;
+    bound_slot = slot;
 }
 
 static bool bind(const GxStyle *s, bool *opaque, bool *stp)
 {
     const int depth = s->depth > 2 ? 2 : s->depth;
-    // Pixels drawn into a texture page or CLUT reach RAM before the texture is built.
-    if (efb == EFB_DIRTY) {
-        gpu_gx_sync(s->page_x, s->page_y, 64 << depth, 256);
-        if (depth < 2) gpu_gx_sync(s->clut_x, s->clut_y, depth ? 256 : 16, 1);
+    const uint32_t page = (uint32_t)s->page_x << 16 | (uint32_t)s->page_y << 4 | (uint32_t)depth << 1 | s->semi;
+    const uint32_t window = (uint32_t)s->u_keep | (uint32_t)s->u_set << 8 | (uint32_t)s->v_keep << 16 | (uint32_t)s->v_set << 24;
+    const uint32_t clut = depth < 2 ? (uint32_t)s->clut_x << 16 | (uint32_t)s->clut_y : 0;
+    Bound *b = &bounds[(page >> 22 ^ page >> 1 ^ clut >> 20 ^ clut * 7) % BOUND_COUNT];
+    if (b->epoch == epoch && b->page == page && b->window == window && b->clut == clut &&
+        (b->slot < 0 || b->serial == tluts[b->slot].serial)) {
+        load_texture(b->data, depth, b->slot);
+        *opaque = b->opaque;
+        *stp = b->stp;
+        return true;
+    }
+    // Pixels drawn into a texture page or CLUT change its version before the caches are checked.
+    bool feedback = false;
+    Rect parts[4];
+    int n = split(s->page_x, s->page_y, 64 << depth, 256, parts);
+    if (depth < 2) n += split(s->clut_x, s->clut_y, depth ? 256 : 16, 1, parts + n);
+    for (int i = 0; i < n; i++)
+        if (overlap(parts[i], cx->win)) {
+            feedback = true;
+            flush_efb();
+        }
+    const Held *held = held_page(s);
+    if (held) {
+        bind_held(held, s);
+        *opaque = true;
+        *stp = false;
+        return true;
     }
     PageTex *t = get_page(s, s->semi);
     if (!t) return false;
     int slot = -1;
     if (depth < 2) {
-        load_tlut(s->clut_x, s->clut_y, depth ? 256 : 16, s->semi);
-        slot = tlut_slot;
-        *opaque = tlut_opaque;
-        *stp = tlut_stp;
+        slot = load_tlut(s->clut_x, s->clut_y, depth ? 256 : 16, s->semi);
+        *opaque = tluts[slot].opaque;
+        *stp = tluts[slot].stp;
     } else {
         *opaque = t->opaque;
         *stp = t->stp;
     }
-    if (t->data != bound_data || slot != bound_slot) {
-        GXTexObj obj;
-        if (depth < 2)
-            GX_InitTexObjCI(&obj, t->data, 256, 256, depth ? GX_TF_CI8 : GX_TF_CI4, GX_REPEAT, GX_REPEAT, GX_FALSE,
-                            GX_TLUT0 + slot);
-        else
-            GX_InitTexObj(&obj, t->data, 256, 256, GX_TF_RGB5A3, GX_REPEAT, GX_REPEAT, GX_FALSE);
-        GX_InitTexObjLOD(&obj, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
-        GX_LoadTexObj(&obj, GX_TEXMAP0);
-        bound_data = t->data;
-        bound_slot = slot;
-    }
+    load_texture(t->data, depth, slot);
+    if (!feedback)
+        *b = (Bound){page, window, clut, epoch, slot < 0 ? 0 : tluts[slot].serial, t->data, (int16_t)slot, *opaque, *stp};
     return true;
 }
 
-/* Vertices move half a pixel: the PS1 samples whole coordinates, GX samples pixel centres. */
+/* Vertices move half a pixel: the PS1 samples whole coordinates, GX samples pixel centres.
+ * Texels move too: the PS1 samples texel floor(u + 0.5) of the interpolated coordinate. */
 static void emit(const GxVertex *v, int count, u8 primitive)
 {
     profile_prim();
     GX_Begin(primitive, GX_VTXFMT1, count);
     for (int i = 0; i < count; i++)
-        vertex(v[i].x - win.x + 0.5f, v[i].y - win.y + 0.5f, v[i].r, v[i].g, v[i].b,
-               (v[i].u + UV_BIAS) * (1.0f / 256), (v[i].v + UV_BIAS) * (1.0f / 256));
+        vertex((v[i].x - cx->win.x) * 2 + 1, (v[i].y - cx->win.y) * 2 + 1,
+               (uint32_t)v[i].r << 24 | (uint32_t)v[i].g << 16 | (uint32_t)v[i].b << 8 | 255,
+               (uint32_t)v[i].u * 2 + 1, (uint32_t)v[i].v * 2 + 1);
     GX_End();
 }
 
@@ -709,7 +892,7 @@ static void draw(const GxVertex *v, int count, u8 primitive, const GxStyle *s, b
             emit(v, count, primitive);
         }
     }
-    efb = EFB_DIRTY;
+    cx->efb = EFB_DIRTY;
     pending = true;
 }
 
@@ -750,7 +933,10 @@ bool gpu_gx_line(const GxVertex *v, bool semi, int blend, bool dither, const GxA
 
 void gpu_gx_soft_begin(const GxArea *a)
 {
-    if (ready && efb == EFB_DIRTY && !empty(cross(area_rect(a), win))) sync_rect(win);
+    if (!ready) return;
+    const Rect area = cross(area_rect(a), (Rect){0, 0, VRAM_W, VRAM_H});
+    sync_rect(area);
+    before_write(area);
 }
 
 void gpu_gx_soft_end(const GxArea *a)
@@ -758,15 +944,26 @@ void gpu_gx_soft_end(const GxArea *a)
     if (!ready) return;
     const Rect area = cross(area_rect(a), (Rect){0, 0, VRAM_W, VRAM_H});
     bump(area);
-    if (!empty(cross(area, win))) efb = EFB_NONE;
+    if (overlap(area, cx->win)) {
+        cx->efb = EFB_NONE;
+        armed = false;
+    }
 }
 
 void gpu_gx_sync(int x, int y, int w, int h)
 {
-    if (!ready || efb != EFB_DIRTY) return;
+    if (!ready) return;
     Rect parts[4];
     const int n = split(x, y, w, h, parts);
     for (int i = 0; i < n; i++) sync_rect(parts[i]);
+}
+
+void gpu_gx_before_write(int x, int y, int w, int h)
+{
+    if (!ready) return;
+    Rect parts[4];
+    const int n = split(x, y, w, h, parts);
+    for (int i = 0; i < n; i++) before_write(parts[i]);
 }
 
 void gpu_gx_written(int x, int y, int w, int h)
@@ -776,45 +973,89 @@ void gpu_gx_written(int x, int y, int w, int h)
     const int n = split(x, y, w, h, parts);
     for (int i = 0; i < n; i++) {
         bump(parts[i]);
-        const Rect part = cross(parts[i], win);
-        if (efb != EFB_NONE && !empty(part)) put_rect(part);
+        if (overlap(parts[i], cx->win)) {
+            cx->efb = EFB_NONE;
+            armed = false;
+        }
     }
 }
 
-void gpu_gx_fill(int x, int y, int w, int h, int r, int g, int b, const GxArea *a)
+bool gpu_gx_fill(int x, int y, int w, int h, int r, int g, int b, const GxArea *a)
 {
-    if (!init()) return;
+    if (!init()) return false;
     Rect parts[4];
-    const int n = split(x, y, w, h, parts);
-    for (int i = 0; i < n; i++) {
-        bump(parts[i]);
-        // A fill over the whole drawing area (the per-frame clear) moves win there without a load.
-        const Rect area = align4(area_rect(a), (Rect){0, 0, VRAM_W, VRAM_H});
-        if (!contains(win, area) && contains(parts[i], area) && area.w <= EFB_W && area.h <= EFB_H) move_win(area);
-        const Rect part = cross(parts[i], win);
-        if (empty(part) || (efb == EFB_NONE && !same(part, win))) continue;
-        claim();
-        set_pipe(TEX_NONE, PASS_OPAQUE, 0, false);
-        set_scissor(part);
-        const float x0 = part.x - win.x, y0 = part.y - win.y, x1 = x0 + part.w, y1 = y0 + part.h;
-        GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
-        vertex(x0, y0, r, g, b, 0, 0);
-        vertex(x1, y0, r, g, b, 0, 0);
-        vertex(x0, y1, r, g, b, 0, 0);
-        vertex(x1, y1, r, g, b, 0, 0);
-        GX_End();
-        pending = true;
-        // RAM has the fill too, so a fill over all of win leaves the two equal.
-        if (efb == EFB_NONE) efb = EFB_CLEAN;
-    }
+    if (split(x, y, w, h, parts) != 1) return false;
+    const Rect area = align4(area_rect(a), (Rect){0, 0, VRAM_W, VRAM_H});
+    if (!same(parts[0], area) || area.w > EFB_W || area.h > EFB_H) return false;
+    // The fill replaces every pixel, so what the EFB and the copies have of this area can go.
+    if (same(cx->win, area)) cx->efb = EFB_NONE;
+    else move_win(area);
+    before_write(area);
+    claim();
+    armed = false;
+    set_pipe(TEX_NONE, PASS_OPAQUE, 0, false);
+    set_scissor(area);
+    const uint32_t rgba = (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | 255;
+    GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
+    vertex(0, 0, rgba, 0, 0);
+    vertex(area.w * 2, 0, rgba, 0, 0);
+    vertex(0, area.h * 2, rgba, 0, 0);
+    vertex(area.w * 2, area.h * 2, rgba, 0, 0);
+    GX_End();
+    pending = true;
+    cx->efb = EFB_DIRTY;
+    return true;
 }
 
 void gpu_gx_yield(void)
 {
     if (!ready) return;
-    if (efb == EFB_DIRTY) sync_rect(win);
-    efb = EFB_NONE;
+    flush_efb();
+    cx->efb = EFB_NONE;
+    armed = false;
     owned = false;
+}
+
+void gpu_gx_select(int context)
+{
+    if (cx == &contexts[context]) return;
+    if (ready) {
+        flush_efb();
+        cx->efb = EFB_NONE;
+    }
+    cx = &contexts[context];
+    armed = false;
+    epoch++;
+    scissor = (Rect){-1, -1, 0, 0};
+}
+
+bool gpu_gx_picture(int x, int y, int w, int h, GxPicture *out)
+{
+    const Rect r = {x, y, w, h};
+    if (!ready) return false;
+    if (cx->efb == EFB_DIRTY && overlap(r, cx->win)) flush_efb();
+    for (int i = 0; i < HELD_COUNT; i++) {
+        const Held *h1 = &cx->held[i];
+        if (!h1->valid || !contains(h1->rect, r) || h1->sum != rect_sum(h1->rect)) continue;
+        *out = (GxPicture){h1->data, h1->rect.w, h1->rect.h, x - h1->rect.x, y - h1->rect.y, h1->age};
+        return true;
+    }
+    return false;
+}
+
+const uint16_t *gpu_gx_pixels(int x, int y, int w, int h)
+{
+    gpu_gx_sync(x, y, w, h);
+    return cx->vram;
+}
+
+uint32_t gpu_gx_version(int x, int y, int w, int h)
+{
+    Rect parts[4];
+    const int n = split(x, y, w, h, parts);
+    uint32_t sum = 0;
+    for (int i = 0; i < n; i++) sum += rect_sum(parts[i]);
+    return sum;
 }
 
 #endif
