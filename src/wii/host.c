@@ -102,9 +102,24 @@ static const char *receive_scene(Session *s, const LinkFrame *frame)
     return section ? s->platform->scene(s->platform->ctx, frame, section, frame->scene_bytes) : "bad scene";
 }
 
-/* Reads one reply in the order main.c's receive does. The picture and
- * menu parts are discarded; the SPU mix and movie sound go to the sound callback when set. */
-static const char *receive_reply(Session *s, LinkFrame *frame)
+/* The menu part, with main.c's checks: present indexes its tables with these values. */
+static const char *receive_menu(Session *s, const LinkFrame *frame, LinkMenu *menu)
+{
+    if (frame->menu_glyphs > LINK_MENU_GLYPHS) return "bad menu";
+    if (!frame->menu_glyphs && !frame->menu_view) return NULL;
+    if (!io(s, menu, link_menu_bytes(frame->menu_glyphs, frame->menu_view), false)) return "the machine went away";
+    for (unsigned i = 0; i < frame->menu_glyphs; i++) {
+        const LinkMenuGlyph *g = &menu->glyphs[i];
+        if (!g->w || !g->h || g->shape >= LINK_MENU_SHAPES || g->style >= LINK_MENU_STYLES ||
+            !menu->shapes[g->shape].width || menu->shapes[g->shape].width > 32)
+            return "bad menu";
+    }
+    return NULL;
+}
+
+/* Reads one reply in the order main.c's receive does. The SPU mix and movie sound go to the sound
+ * callback when set. */
+static const char *receive_reply(Session *s, LinkFrame *frame, LinkMenu *menu)
 {
     const char *io_error = "the machine went away";
     if (!io(s, frame, sizeof *frame, false)) return io_error;
@@ -152,10 +167,8 @@ static const char *receive_reply(Session *s, LinkFrame *frame)
         return "bad video";
     }
     if (!frame->ok) return frame->detail;
-    if (frame->menu_glyphs > LINK_MENU_GLYPHS) return "bad menu";
-    if ((frame->menu_glyphs || frame->menu_view) &&
-        !discard(s, link_menu_bytes(frame->menu_glyphs, frame->menu_view)))
-        return io_error;
+    const char *menu_error = receive_menu(s, frame, menu);
+    if (menu_error) return menu_error;
     if ((frame->game_flags & LINK_GAME_PLAY_RECORDING) && !discard(s, LINK_RECORDING_NAME)) return io_error;
     if (!frame->race_setup) return NULL;
     static LinkRaceSetup race_setup;
@@ -277,10 +290,11 @@ static const char *exchange(Session *s)
     }
     /* Static: a stopped machine's reason (frame.detail) outlives this call. */
     static LinkFrame frame;
-    const char *error = receive_reply(s, &frame);
+    static LinkMenu menu;
+    const char *error = receive_reply(s, &frame, &menu);
     profile_enter(PROFILE_HOST);
     if (error) return error;
-    if (present) s->platform->present(s->platform->ctx, &frame, frame.picture == LINK_PICTURE_RGB ? s->picture : NULL);
+    if (present) s->platform->present(s->platform->ctx, &frame, frame.picture == LINK_PICTURE_RGB ? s->picture : NULL, &menu);
     if (!d && s->platform->options && take_options(s->platform->options, &frame))
         s->platform->options_changed(s->platform->ctx);
     s->last = frame;

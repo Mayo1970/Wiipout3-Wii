@@ -24,6 +24,8 @@ The output is in `dist/apps/wiipout3/`.
 
 The game draws with the Wii's GPU (GX). `tools/docker-make.sh wii-dist WII_GX=0` builds the software rasteriser instead. It is slower and stays as a fallback.
 
+The picture has a black border of 7% on each side, because a TV hides the edges. `wii-dist WII_SAFE_AREA=N` changes it to N percent. Make does not track this flag, so delete `build/wii/wii/video.o` first.
+
 ## Install
 
 1. Copy the `apps/wiipout3/` folder to the root of the SD card or USB drive.
@@ -33,17 +35,17 @@ The game draws with the Wii's GPU (GX). `tools/docker-make.sh wii-dist WII_GX=0`
 
 The game data is not included. It is copyrighted. You must supply it.
 
-The Wii does not read the disc image. A PC tool extracts the data once. It runs in Docker:
+The Wii does not read the disc image. A web page extracts the data once. It runs in your browser, and no file leaves your computer.
 
-```
-make data-tool IMAGE=/path/to/disc.cue
-```
+1. Make the page with `node tools/make_converter.mjs`. This needs Node.js with npm, and `tar`.
+2. Open `build/converter/index.html` in a browser.
+3. Select the CUE file together with all its BIN files. Select **Convert**.
+4. Look at the checksum result. The page compares your disc data with a copy that matches [Redump](http://redump.org/). It shows `CHECKSUM OK` or `CHECKSUM FAIL`. If it fails, check your disc image.
+5. Download one of the two files:
+   - **`wiipout3.evil` (recommended):** all the game data in one file. Put it next to `boot.dol`. Keep the file name.
+   - **`wiipout3-assets.zip`:** the same data as separate files. Unzip it and put the `assets` folder next to `boot.dol`.
 
-1. Run the command with the path to your CUE or CHD file. Docker must be running.
-2. The output goes to `build/datatool/assets/`. To use another folder, add `OUT=dir`.
-3. Copy `build/datatool/assets/` to `apps/wiipout3/assets/` on the SD card or USB drive.
-
-The final tree looks like this:
+You need only one of the two. The final tree looks like this:
 
 ```
 apps/wiipout3/
@@ -51,11 +53,24 @@ apps/wiipout3/
   meta.xml
   icon.png
   LICENSE
-  assets/
+  wiipout3.evil      (recommended)
+  assets/            (only without wiipout3.evil)
     manifest.txt
     files/
     music/original/
 ```
+
+The game looks for `wiipout3.evil` on the SD card, then on the USB drive. If it finds no usable `.evil` file, it looks for the `assets` folder in the same order.
+
+### CHD images
+
+The page does not read CHD files. Change the CHD to CUE and BIN with `chdman extractcd`, or use the PC data tool. The tool makes the `assets` folder only, and Docker must be running:
+
+```
+make data-tool IMAGE=/path/to/disc.chd
+```
+
+The output goes to `build/datatool/assets/`. To use another folder, add `OUT=dir`.
 
 ## Save files
 

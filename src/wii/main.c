@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "audio_out.h"
+#include "evil.h"
 #include "host.h"
 #include "input.h"
 #include "mem_report.h"
@@ -25,15 +26,14 @@
 
 enum { G_STACK_BYTES = 256 << 10, G_PRIORITY = 64, LINE_BYTES = 512 };
 
-typedef struct {
-    const char *drive;
-    const char *root;
-} DataRoot;
+/* The folder of boot.dol on each drive; it also holds the saves. */
+static const char *const app_folders[] = {"sd:/apps/wiipout3", "usb:/apps/wiipout3"};
+enum { DRIVES = sizeof app_folders / sizeof app_folders[0] };
 
-static const DataRoot data_roots[] = {
-    {"sd", "sd:/apps/wiipout3/assets"},
-    {"usb", "usb:/apps/wiipout3/assets"},
-};
+typedef struct {
+    const char *app;
+    char root[64]; /* the assets: "evil:" or a folder */
+} GameData;
 
 typedef struct {
     void *stack;
@@ -76,18 +76,28 @@ static void wait_for_exit(void)
     while (!exit_requested() && !input_start_pressed()) VIDEO_WaitVSync();
 }
 
-static const char *find_data_root(void)
+/* An .evil file on any drive comes before an assets folder on any drive. */
+static bool find_game_data(GameData *data)
 {
-    for (unsigned i = 0; i < sizeof data_roots / sizeof data_roots[0]; i++) {
-        char manifest[128];
-        snprintf(manifest, sizeof manifest, "%s/manifest.txt", data_roots[i].root);
-        FILE *f = fopen(manifest, "rb");
-        if (f) {
-            fclose(f);
-            return data_roots[i].root;
-        }
+    char path[128];
+    for (unsigned i = 0; i < DRIVES; i++) {
+        snprintf(path, sizeof path, "%s/wiipout3.evil", app_folders[i]);
+        const EvilStatus status = evil_mount(path);
+        if (status == EVIL_DAMAGED) printf("Wiipout3: %s is damaged or incomplete. Copy it again.\n", path);
+        if (status != EVIL_MOUNTED) continue;
+        *data = (GameData){.app = app_folders[i], .root = EVIL_ROOT};
+        return true;
     }
-    return NULL;
+    for (unsigned i = 0; i < DRIVES; i++) {
+        snprintf(path, sizeof path, "%s/assets/manifest.txt", app_folders[i]);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fclose(f);
+        *data = (GameData){.app = app_folders[i]};
+        snprintf(data->root, sizeof data->root, "%s/assets", app_folders[i]);
+        return true;
+    }
+    return false;
 }
 
 /* stdout and stderr go to the console and, line by line, to the Dolphin log
@@ -121,16 +131,16 @@ static ssize_t tee_write(void *cookie, const char *buf, size_t size)
     return (ssize_t)size;
 }
 
-static void open_tee(const char *root)
+static void open_tee(const char *app)
 {
     const cookie_io_functions_t functions = {NULL, tee_write, NULL, NULL};
     console = stdout;
 #ifdef WIIPOUT3_DEBUG
     char path[128];
-    snprintf(path, sizeof path, "%.*s:/apps/wiipout3/wiipout3.log", (int)strcspn(root, ":"), root);
+    snprintf(path, sizeof path, "%s/wiipout3.log", app);
     log_file = fopen(path, "w");
 #else
-    (void)root;
+    (void)app;
 #endif
     FILE *tee = fopencookie(NULL, "w", functions);
     if (!tee) return;
@@ -198,8 +208,9 @@ static const bool in_between = false;
 #else
 static const bool in_between = true;
 #endif
-/* The last reply, while the race is drawn from its scenes. */
+/* The last reply and its menu rows, while the race is drawn from its scenes. */
 static const LinkFrame *scene_frame;
+static const LinkMenu *scene_menu;
 static bool steady;
 static uint32_t pictures;
 static uint64_t display_ns;
@@ -221,7 +232,7 @@ static void draw_scene(uint64_t at_ns)
     const ProfileSlot slot = profile_enter(PROFILE_VIEW);
     if (!scene_view_draw(at_ns, (int)scene_frame->width, (int)scene_frame->height, &x, &y)) abort();
     profile_enter(PROFILE_PRESENT);
-    video_present(scene_frame, x, y);
+    video_present(scene_frame, x, y, scene_menu);
     gpu_gx_select(GPU_GX_GAME);
     profile_enter(slot);
 }
@@ -320,10 +331,10 @@ enum { SHOT_HOLD_FIELDS = 600 };
 static ShotList shots;
 
 /* NAME@FRAME items that the Dolphin smoke writes to the SD card. */
-static void load_shots(const char *root)
+static void load_shots(const char *app)
 {
     char path[128], text[1024];
-    snprintf(path, sizeof path, "%.*s:/apps/wiipout3/shots.txt", (int)strcspn(root, ":"), root);
+    snprintf(path, sizeof path, "%s/shots.txt", app);
     FILE *f = fopen(path, "rb");
     const size_t n = f ? fread(text, 1, sizeof text - 1, f) : 0;
     if (f) fclose(f);
@@ -343,7 +354,7 @@ static bool shot_is_near(uint32_t frame)
 static bool shot_is_near(uint32_t frame) { (void)frame; return true; }
 #endif
 
-static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
+static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb, const LinkMenu *menu)
 {
     (void)ctx;
     last_frame = frame;
@@ -351,13 +362,14 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
     (void)rgb;
     const bool race = frame->phase == PHASE_RACE && frame->scene_bytes && scene_view_ready();
     scene_frame = race ? frame : NULL;
+    scene_menu = menu;
     if (race && !in_between) {
         if (shot_is_near(frame->frame)) draw_scene(0);
     } else if (!race) {
         int x, y, w, h;
         gpu_display_rect(&x, &y, &w, &h);
         const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
-        video_present(frame, x, y);
+        video_present(frame, x, y, menu);
         profile_enter(slot);
     }
 #else
@@ -367,7 +379,7 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
     if (video_queued() > 1) return;
 #endif
     const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
-    video_present(frame, rgb);
+    video_present(frame, rgb, menu);
     profile_enter(slot);
 #endif
 #ifdef WIIPOUT3_SHOTS
@@ -406,10 +418,10 @@ static void host_memory(void *ctx, const char *phase)
 }
 
 /* The recording is optional; a bad file is reported and the Wii waits. */
-static Demo *load_autoplay(const char *root)
+static Demo *load_autoplay(const char *app)
 {
     char path[128];
-    snprintf(path, sizeof path, "%.*s:/apps/wiipout3/autoplay.dmo", (int)strcspn(root, ":"), root);
+    snprintf(path, sizeof path, "%s/autoplay.dmo", app);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fclose(f);
@@ -434,25 +446,25 @@ int main(void)
     profile_watch_sd();
     fatInitDefault();
 
-    const char *root = find_data_root();
-    if (!root) {
-        printf("Wiipout3: game data not found. Copy the assets folder made by the PC data tool to "
-               "sd:/apps/wiipout3/assets/ (or usb:/apps/wiipout3/assets/). Press HOME to exit.\n");
+    GameData data;
+    if (!find_game_data(&data)) {
+        printf("Wiipout3: game data not found. Copy wiipout3.evil, or the assets folder, next to boot.dol in "
+               "sd:/apps/wiipout3/ (or usb:/apps/wiipout3/). Press HOME to exit.\n");
         SYS_Report("WIIPOUT3: data missing\n");
         wait_for_exit();
         exit(0);
     }
-    open_tee(root);
-    printf("Data: %s\n", root);
+    open_tee(data.app);
+    printf("Data: %s on %s\n", data.root, data.app);
 
-    Demo *demo = load_autoplay(root);
+    Demo *demo = load_autoplay(data.app);
 #ifdef WIIPOUT3_SHOTS
-    load_shots(root);
+    load_shots(data.app);
 #endif
     /* A recording starts from its own state, so a replay gets no card and no settings. */
     if (!demo) {
         char drive[8];
-        snprintf(drive, sizeof drive, "%.*s", (int)strcspn(root, ":"), root);
+        snprintf(drive, sizeof drive, "%.*s", (int)strcspn(data.app, ":"), data.app);
         saves_open(drive);
     }
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
@@ -478,7 +490,7 @@ int main(void)
     if (!audio_start()) printf("Wiipout3: no sound, the game runs silent\n");
     console_on = false;
     bool matched = true;
-    const char *error = host_run(&platform, root, demo, &matched);
+    const char *error = host_run(&platform, data.root, demo, &matched);
     audio_stop();
     saves_flush();
     if (demo) printf("Wiipout3: replay %s\n", matched ? "matched" : "did not match");

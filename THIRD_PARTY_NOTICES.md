@@ -66,6 +66,14 @@ MPL 2.0 is file-level copyleft. If you share a binary that contains MPL files, t
 - Use: build tool only. Not distributed with this repository.
 - The GCC runtime (libgcc) and newlib parts linked into `boot.dol` use the GCC Runtime Library Exception and the newlib licences.
 
+## Inside the data converter page (not in this repository)
+
+### libflac.js
+
+- Source: https://github.com/mmig/libflac.js (`libflacjs` 5.6.0 on npm)
+- Licence: MIT. `tools/make_converter.mjs` puts the full text in the page.
+- Copyright (c) 2014-2020 DFKI GmbH. Based on the FLAC encoder, copyright (C) 2000-2009 Josh Coalson and (C) 2011-2014 Xiph.Org Foundation.
+
 ## Fetched by the desktop builds only
 
 The upstream desktop, Android, Switch and web builds download these at build time. The Wii build does not use them.
