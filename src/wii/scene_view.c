@@ -57,5 +57,6 @@ bool scene_view_draw(uint64_t display_ns, int width, int height, int *x, int *y)
     }
     *x = scene.field.display[0];
     *y = scene.field.display[1];
+    gpu_gx_page(GPU_GX_SCENE, *x, *y, width, height);
     return classic_present_picture(&classic, &scene, blend, !display_ns, COLOUR_DITHER, NULL, width, height);
 }

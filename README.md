@@ -61,6 +61,14 @@ The layout follows [Wiipout](https://github.com/Mayo1970/Wiipout). WipEout 3 has
 
 Player 2 uses Wii Remote 2 and GameCube port 2, with the same controls as Player 1.
 
+## Two players
+
+1. Connect two controllers.
+2. In the main menu, select the two-player entry.
+3. Select the race, then a team for each player.
+
+Up to 4 ships race. The screen is split side by side or top and bottom: see **Split Screen** in the Video options.
+
 ## Credits
 
 - hueponik: [Ship3out](https://codeberg.org/hueponik/ship3out).

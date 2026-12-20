@@ -82,6 +82,19 @@ MEM1 free goes down to 1485 KB on PAL 576i, below the old 4 MB rule. A race long
 
 Same race as WP3-30, 60 Hz, profile build. The save buffers take 1.4 MB of MEM2. At the finish, MEM1 free is 1836 KB and MEM2 free is 2655 KB.
 
+## WP3-33 run, two players
+
+Full races with the profile build, 4 ships. The horizontal and the vertical split give the same numbers.
+
+| Track | MEM1 free at the finish, 60 Hz | MEM1 free at the finish, PAL 576i |
+|---|---|---|
+| Gare d'Europa | 2896 KB | not measured |
+| Sagarmatha | 2777 KB | not measured |
+| Porto Kora | 2599 KB | 2239 KB |
+| Stanza Inter | 2378 KB | 2018 KB |
+
+MEM2 free is 2655 KB. One player with 12 ships leaves less at 60 Hz: 1815 KB on Gare d'Europa and 2053 KB on Sagarmatha.
+
 ## Earlier run with `game` in MEM1 (rejected)
 
 With `game` in MEM1, MEM1 free fell to 52 KB at the menu. The rule kept `game` in MEM2.

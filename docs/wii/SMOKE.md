@@ -36,6 +36,15 @@ Result for WP3-30, with the GX path:
 | Race, first lap | 1100, 1700, 2100, 2500, 3000 | 1.08%, 1.33%, 0.75%, 0.66%, 0.82% |
 | Race, final lap banner | 3600 | 1.42% |
 
+`RENDER_DEMO` and `RENDER_SHOTS` select another recording and its shots. Two-player races (WP3-33), `tests/demos/wii-split-*.dmo`:
+
+| Split | Frame 2000 | Frame 2400 |
+|---|---|---|
+| Horizontal | 0.69% | 1.28% |
+| Vertical | 0.61% | 1.11% |
+
+Use shots from frame 2000. The music title banner before it runs on the real clock, so it does not match.
+
 The race differences are the edge, texel and dither differences listed in [GX_GPU.md](GX_GPU.md). No polygon is missing or misplaced.
 
 From WP3-20 to WP3-29, the last shot (frame 3600) showed the picture before it, 14.77% off. It passes since WP3-30, which replaced the way a picture reaches the screen. Which part of the old way caused it was not isolated.
@@ -46,7 +55,7 @@ Dolphin with Mesa's software Vulkan leaks 4 to 8 MB per race picture, also with 
 
 ## Input check
 
-`sh tools/input_smoke.sh` builds with `WII_INPUT_LOG=1`, which logs each pad word and analog value that G gets. It drives Dolphin's pipe controllers through the menus and into a race. It runs twice: with the Wii Remote as Player 1 and the GameCube pad as Player 2, then the other way around. `SMOKE_ASSETS` and `DOLPHIN_IMAGE` work as above.
+`sh tools/input_smoke.sh` builds with `WII_INPUT_LOG=1`, which logs each pad word and analog value that G gets. It drives Dolphin's pipe controllers through the menus and into a race. It has three runs, one after the other: the Wii Remote as Player 1 and the GameCube pad as Player 2, the other way around, and a two-player race (`split`). `INPUT_RUNS` selects runs. `SMOKE_ASSETS` and `DOLPHIN_IMAGE` work as above.
 
 The checks cover each button, stick and tilt of the four layouts, the pause menu, and an extension swap with a button held. The logs are in `build/input-smoke/`.
 

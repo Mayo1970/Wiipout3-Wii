@@ -377,17 +377,20 @@ static uint32_t menu_repeat(MenuRepeat *r, uint32_t live, uint64_t now, uint32_t
 }
 
 #ifdef WIIPOUT3_INPUT_LOG
-static void log_changes(uint32_t pad, const uint32_t *axes, bool menu)
+static void log_changes(uint32_t pad, const uint32_t *axes, bool menu, const LinkFrame *last)
 {
     static uint32_t last_pad, last_axes[2];
-    static int last_menu = -1;
-    if (pad == last_pad && axes[0] == last_axes[0] && axes[1] == last_axes[1] && (int)menu == last_menu) return;
+    static int last_menu = -1, last_screen = -1, last_players;
+    const int players_on = !!(last->game_flags & LINK_GAME_DRIVING_1) + !!(last->game_flags & LINK_GAME_DRIVING_2);
+    if (last->screen == last_screen && players_on == last_players && pad == last_pad && axes[0] == last_axes[0] && axes[1] == last_axes[1] && (int)menu == last_menu) return;
     last_pad = pad;
     last_axes[0] = axes[0];
     last_axes[1] = axes[1];
     last_menu = (int)menu;
-    SYS_Report("WIIPOUT3_INPUT pad %08x axes %08x %08x menu %d\n", (unsigned)pad, (unsigned)axes[0],
-               (unsigned)axes[1], (int)menu);
+    last_screen = last->screen;
+    last_players = players_on;
+    SYS_Report("WIIPOUT3_INPUT pad %08x axes %08x %08x menu %d screen %d players %d\n", (unsigned)pad, (unsigned)axes[0],
+               (unsigned)axes[1], (int)menu, last_screen, players_on);
 }
 #endif
 
@@ -436,6 +439,6 @@ void input_fill(const LinkFrame *last, LinkAsk *ask)
     ask->pad = pad;
     for (int p = 0; p < 2; p++) ask->controllers.axes[p] = axes_for(&players[p], in_menu);
 #ifdef WIIPOUT3_INPUT_LOG
-    log_changes(pad, ask->controllers.axes, in_menu);
+    log_changes(pad, ask->controllers.axes, in_menu, last);
 #endif
 }

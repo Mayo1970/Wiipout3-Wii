@@ -1,6 +1,7 @@
 #!/bin/sh
 # Drives live input in headless Dolphin through its pipe controllers and checks the pad words that G gets.
-# Run from the repo root. Env: SMOKE_ASSETS (default build/datatool/assets), DOLPHIN_IMAGE.
+# Run from the repo root. Env: SMOKE_ASSETS (default build/datatool/assets), DOLPHIN_IMAGE,
+# INPUT_RUNS (default "1 2 split": the remote's player, or a two-player race).
 set -eu
 
 OUT=build/input-smoke
@@ -88,9 +89,11 @@ tap_until() { # PIPE BUTTON PATTERN
 	done
 }
 
+tap() { send "$1" "PRESS $2"; sleep 0.3; send "$1" "RELEASE $2"; sleep 0.7; }
+
 pause_check() { # LABEL PIPE PAUSE SELECT: opens the pause menu, then Continue
 	# In a one-player race only player 1 can pause; player 2's START must leave the race running.
-	if [ "$SIDE" = 2 ]; then button "$1 (player 2: race goes on)" "$2" "$3" 0008 0; return; fi
+	if [ "$SIDE" = 2 ] && [ "$RUN" != split ]; then button "$1 (player 2: race goes on)" "$2" "$3" 0008 0; return; fi
 	AT=$(lines); OK=1
 	send "$2" "PRESS $3"
 	wait_log "$AT" "pad $(word 0008) axes .* menu 0" || OK=0
@@ -104,9 +107,58 @@ pause_check() { # LABEL PIPE PAUSE SELECT: opens the pause menu, then Continue
 	result "$1" "$OK"
 }
 
+# The remote is player 1 and the GameCube pad is player 2.
+split_checks() {
+	# Screen 3 is the main page and 39 the two-player page. Taps then take the first choice of each page.
+	tap_until remote Y 'screen 3 '
+	# The two-player row is near the bottom, so go up from the top and try each row.
+	tap remote D_RIGHT
+	for N in 1 2 3 4; do
+		tap remote D_RIGHT
+		tap remote Y
+		case "$(grep -a 'WIIPOUT3_INPUT pad' "$LOG" | tail -n 1)" in *"screen 39 "*) break ;; esac
+		tap remote X
+	done
+	grep -aq 'screen 39 ' "$LOG" || die "no two-player page"
+	tap_until remote Y 'WIIPOUT3: race started'
+	wait_log 1 "menu 0" || die "no race input"
+	# The game blocks a pause until the start countdown is over.
+	for N in 1 2 3 4 5; do wait_log 1 'mem race[+]1200 ' && break; done
+	wait_log 1 'players 2' || die "the race has one player"
+	button "split: player 1 accelerates" remote Y 4000 0
+	SIDE=2
+	button "split: player 2 accelerates" gc A 4000 0
+	AT=$(lines); OK=1
+	send remote "PRESS Y"; send gc "PRESS A"
+	wait_log "$AT" "pad 40004000 axes .* menu 0" || OK=0
+	AT=$(lines)
+	send gc "RELEASE A"
+	wait_log "$AT" "pad 00004000 axes .* menu 0" || OK=0
+	send remote "RELEASE Y"; sleep 0.5
+	result "split: both accelerate, player 2 releases" "$OK"
+	axis "split: player 2 steers" gc "SET MAIN 0.0 0.5" "SET MAIN 0.5 0.5" "80[01][0-9a-f]8080"
+	# Only a race with a second player lets player 2 pause.
+	pause_check "split: player 2 pauses and continues" gc START A
+	SIDE=1
+	pause_check "split: player 1 pauses and continues" remote START Y
+	wait_log 1 'mem race ' || die "no memory line"
+	grep -a 'WIIPOUT3: mem race ' "$LOG" | tr -d '\r' | sed 's/.*WIIPOUT3: //'
+}
+
+finish() {
+	kill -0 "$PID" 2>/dev/null || die "Dolphin stopped"
+	ERROR=$(grep -aE 'Invalid (read|write)|Unknown instruction|PANIC|Exception|assertion|G stopped' "$LOG" | head -n 1 || true)
+	[ -z "$ERROR" ] || die "log: $ERROR"
+	kill -9 "$PID" 2>/dev/null || true
+	[ "$FAILED" = 0 ] || { echo "INPUT FAIL: $FAILED checks ($1)"; exit 1; }
+	echo "INPUT PASS ($1)"
+}
+
 container() {
-	SIDE=$1
-	LOG=/src/$OUT/player$SIDE.log
+	RUN=$1
+	SIDE=$RUN
+	[ "$RUN" != split ] || SIDE=1
+	LOG=/src/$OUT/player$RUN.log
 	U=/tmp/user
 	OTHER=$((3-SIDE))
 	mkdir -p "$U/Config" "$U/Pipes"
@@ -201,6 +253,7 @@ container() {
 	# The remote starts the race from the menus on its own.
 	tap_until remote Y 'WIIPOUT3: menu at frame'
 	sleep 1
+	if [ "$RUN" = split ]; then split_checks; finish "two-player race"; return; fi
 	button "menu: sideways up" remote D_RIGHT 0010 1
 	button "menu: sideways down" remote D_LEFT 0040 1
 	button "menu: GameCube D-pad down" gc D_DOWN 0040 1
@@ -297,12 +350,7 @@ container() {
 	axis "gamecube: pitch down" gc "SET MAIN 0.5 0.0" "SET MAIN 0.5 0.5" "[ef][0-9a-f]808080"
 	pause_check "gamecube: pause and continue" gc START A
 
-	kill -0 "$PID" 2>/dev/null || die "Dolphin stopped"
-	ERROR=$(grep -aE 'Invalid (read|write)|Unknown instruction|PANIC|Exception|assertion|G stopped' "$LOG" | head -n 1 || true)
-	[ -z "$ERROR" ] || die "log: $ERROR"
-	kill -9 "$PID" 2>/dev/null || true
-	[ "$FAILED" = 0 ] || { echo "INPUT FAIL: $FAILED checks (remote = player $1)"; exit 1; }
-	echo "INPUT PASS (remote = player $1)"
+	finish "remote = player $1"
 }
 
 if [ "${1:-}" = --container ]; then
@@ -332,17 +380,17 @@ docker run --rm -v "$(winpath "$ROOT"):/src" "$IMAGE" sh -ec '
 	mcopy -s -i "$SD" "/src/$1" ::/apps/wiipout3/assets
 	cp --sparse=always "$SD" "/src/$2/sd.raw"
 ' sh "$ASSETS" "$OUT"
-echo "== Dolphin, remote as player 1 and as player 2"
+RUNS="${INPUT_RUNS:-1 2 split}"
+echo "== Dolphin, runs: $RUNS"
 run() {
 	docker run --rm --shm-size=1g -v "$(winpath "$ROOT"):/src" -w /src "$IMAGE" \
 		sh -c "tr -d '\\r' < tools/input_smoke.sh > /tmp/smoke.sh && exec sh /tmp/smoke.sh --container $1" \
 		> "$ROOT/$OUT/player$1.txt" 2>&1
 }
-run 1 & ONE=$!
-run 2 & TWO=$!
 BAD=0
-wait "$ONE" || BAD=1
-wait "$TWO" || BAD=1
-cat "$ROOT/$OUT/player1.txt" "$ROOT/$OUT/player2.txt"
+for R in $RUNS; do
+	run "$R" || BAD=1
+	cat "$ROOT/$OUT/player$R.txt"
+done
 [ "$BAD" = 0 ] || { echo "INPUT SMOKE FAIL"; exit 1; }
 echo "INPUT SMOKE PASS"

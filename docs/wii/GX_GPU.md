@@ -25,13 +25,14 @@ A replay of `tests/demos/race1.dmo` (boot, menus, a race) on the host with GP0 c
 
 ## How it works
 
-The EFB caches one VRAM rectangle, `win`: the drawing area, aligned to 4 pixels and at most 640x528. A finished `win` goes to a "held" copy: an RGB5A3 texture, which has the 15 bits of VRAM. The GPU makes it, so nothing waits. Each context keeps two held copies, one per page. RAM VRAM gets the pixels only when something reads them.
+The EFB caches one VRAM rectangle, `win`: the drawing area, aligned to 4 pixels and at most 640x528. A finished `win` goes to a "held" copy: an RGB5A3 texture, which has the 15 bits of VRAM. The GPU makes it, so nothing waits. In a two-player race each view has its own drawing area. The host names the displayed page with `gpu_gx_page()`, and an area inside it makes `win` the whole page, so both views share one held copy (WP3-33). Each context keeps two held copies, one per page. RAM VRAM gets the pixels only when something reads them.
 
 | Event | GX path |
 |---|---|
 | Primitive in an area inside `win` | Drawn into the EFB. `win` is dirty. |
 | Primitive in another area | `win` goes to its held copy if dirty, moves to the new area, and is loaded from that area's held copy, or from RAM. |
 | Fill over the whole drawing area | `win` moves there with no load: the fill defines every pixel. |
+| Fill over one view of the page | Drawn as a rectangle in `win`, which holds the whole page. |
 | VRAM read, copy source | The rectangle goes from the held copy to RAM. A pixel whose colour did not change keeps its mask bit. |
 | Upload or copy to VRAM | The held copy under it goes to RAM first, unless the upload replaces all of it. |
 | Copy onto itself | Skipped: it changes only mask bits. |
