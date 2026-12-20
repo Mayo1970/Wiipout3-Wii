@@ -159,7 +159,7 @@ void ship_scene_timed(uint64_t start)
 static void *scene_append(SceneBuffer *scene, size_t bytes)
 {
     if (failed) return NULL;
-    if (scene->used + bytes > LINK_MAX_SCENE - sizeof(SceneField)) {
+    if (scene->used + bytes > LINK_MAX_SCENE) {
         failed = true;
         snprintf(failure, sizeof failure, "a scene over %u bytes", LINK_MAX_SCENE);
         return NULL;
@@ -1492,6 +1492,8 @@ bool ship_scene_take(uint32_t shown, uint32_t ready, SceneField *field, const ui
     }
     const uint64_t start = ship_scene_time();
     publication.used = 0;
+    /* The Wii's host reads the section in place, so the field also stands before its records. */
+    if (!scene_append(&publication, sizeof *field)) return false;
     *field = (SceneField){
         .head = { .type = SCENE_FIELD, .bytes = sizeof *field },
         .dropped = dropped, .projection_checks = projection_checks,
@@ -1655,9 +1657,10 @@ bool ship_scene_take(uint32_t shown, uint32_t ready, SceneField *field, const ui
         snprintf(detail, detail_size, "%s", failure);
         return false;
     }
-    *records = publication.bytes;
-    *bytes = publication.used;
+    *records = publication.bytes + sizeof *field;
+    *bytes = publication.used - sizeof *field;
     field->record_ns = record_ns > UINT32_MAX ? UINT32_MAX : (uint32_t)record_ns;
     record_ns = 0;
+    memcpy(publication.bytes, field, sizeof *field);
     return true;
 }

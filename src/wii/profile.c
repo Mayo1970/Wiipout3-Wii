@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "../../include/wipe/link.h"
+#include "mem_report.h"
 
 size_t __real_fread(void *ptr, size_t size, size_t count, FILE *file);
 
@@ -95,6 +96,34 @@ static uint64_t take_worker_ticks(void)
     return ticks;
 }
 
+/* Logging costs time, so the rows wait here until the race is over. */
+enum { MAX_ROWS = 24576, EXTRA = 3 };
+static struct { uint32_t frame; uint16_t us[PROFILE_SLOTS + EXTRA]; } profile_rows[MAX_ROWS];
+static uint32_t row_count, missed;
+
+void profile_missed(uint32_t vsyncs)
+{
+    missed += vsyncs;
+}
+
+static uint16_t clip(uint64_t n)
+{
+    return n < UINT16_MAX ? (uint16_t)n : UINT16_MAX;
+}
+
+static void print_rows(void)
+{
+    for (uint32_t i = 0; i < row_count; ++i) {
+        char line[256];
+        int at = snprintf(line, sizeof line, "WIIPOUT3_PROFILE %u", (unsigned)profile_rows[i].frame);
+        for (unsigned j = 0; j < PROFILE_SLOTS + EXTRA; ++j)
+            at += snprintf(line + at, sizeof line - (size_t)at, " %u", profile_rows[i].us[j]);
+        SYS_Report("%s\n", line);
+    }
+    mem_report("finish");
+    SYS_Report("WIIPOUT3_PROFILE finish\n");
+}
+
 void profile_field(const LinkFrame *frame)
 {
     charge(ledger_now());
@@ -102,22 +131,21 @@ void profile_field(const LinkFrame *frame)
     /* An eliminated player never counts as a finish, but the results menu comes up. */
     if ((frame->finishes || (frame->game_flags & LINK_GAME_RESULTS_MENU)) && !finish_reported) {
         finish_reported = true;
-        SYS_Report("WIIPOUT3_PROFILE finish\n");
+        print_rows();
     }
     /* The pause menu's picture is not race time; the countdown on the grid is. */
     const bool counts = frame->phase == PHASE_RACE && !frame->loading && !finish_reported && !frame->pause_picture;
-    if (counts) {
-        char line[512];
-        int at = snprintf(line, sizeof line, "WIIPOUT3_PROFILE %u", (unsigned)frame->frame);
-        for (unsigned i = 0; i < PROFILE_SLOTS; ++i)
-            at += snprintf(line + at, sizeof line - (size_t)at, " %u", (unsigned)ticks_to_microsecs(slots[i]));
-        snprintf(line + at, sizeof line - (size_t)at, " %u %u\n",
-                 (unsigned)ticks_to_microsecs(worker), (unsigned)prims);
-        SYS_Report("%s", line);
+    if (counts && row_count < MAX_ROWS) {
+        uint16_t *us = profile_rows[row_count].us;
+        profile_rows[row_count++].frame = frame->frame;
+        for (unsigned i = 0; i < PROFILE_SLOTS; ++i) us[i] = clip(ticks_to_microsecs(slots[i]));
+        us[PROFILE_SLOTS] = clip(ticks_to_microsecs(worker));
+        us[PROFILE_SLOTS + 1] = clip(missed);
+        us[PROFILE_SLOTS + 2] = clip(prims);
     }
     memset(slots, 0, sizeof slots);
     prims = 0;
-    /* Restart after the print so the report is not charged to any slot. */
+    missed = 0;
     ledger_mark = ledger_now();
 }
 

@@ -24,21 +24,25 @@ The scripts need Docker and run headless. Their output goes to `build/`.
 
 A pixel is off when a channel differs by more than 24 after RGB565 rounding. A shot fails when more than 2% of its pixels are off. `build/render/diff/NAME.png` shows the reference, the Wii picture and the difference side by side.
 
-Result for WP3-17, with the GX path:
+Result for WP3-30, with the GX path:
 
 | Shot | G frame | Pixels off |
 |---|---|---|
 | SCEE screen | 100 | 0.00% |
 | Psygnosis logo | 375 | 0.00% |
-| Main menu | 420 | 0.13% |
-| Ship select | 460 | 0.05% |
+| Main menu | 420 | 0.32% |
+| Ship select | 460 | 0.25% |
 | Race, grid | 600 | 1.75% |
-| Race, first lap | 1100, 1700, 2100, 2500, 3000 | 1.06%, 1.31%, 0.70%, 0.52%, 0.73% |
-| Race, final lap banner | 3600 | 1.40% |
+| Race, first lap | 1100, 1700, 2100, 2500, 3000 | 1.08%, 1.33%, 0.75%, 0.66%, 0.82% |
+| Race, final lap banner | 3600 | 1.42% |
 
 The race differences are the edge, texel and dither differences listed in [GX_GPU.md](GX_GPU.md). No polygon is missing or misplaced.
 
-Open point since WP3-20: the last shot (frame 3600) fails with 14.77% of its pixels off. The Wii shows the picture before it, 0.04 s earlier in the race. The drawing is correct and the other ten shots pass with the numbers above. The cause is not known yet.
+From WP3-20 to WP3-29, the last shot (frame 3600) showed the picture before it, 14.77% off. It passes since WP3-30, which replaced the way a picture reaches the screen. Which part of the old way caused it was not isolated.
+
+The shots build draws each scene as G recorded it. The pictures in between two updates, which the normal build shows, have no reference and were checked by eye.
+
+Dolphin with Mesa's software Vulkan leaks 4 to 8 MB per race picture, also with older DOLs. Long runs then fill Docker's memory. The shots build therefore draws race pictures only in the 60 frames before each shot.
 
 ## Input check
 
@@ -59,7 +63,7 @@ Results in Dolphin:
 
 Loading stalls still give gaps. A recording plays in mono, because the game starts in mono and a replay keeps that. Live play starts in stereo.
 
-The race needs up to 25 ms per field, and a PAL field is 20 ms. A late field drops its picture, not its sound, until WP3-30 makes the game faster.
+Since WP3-30 a race has time for every picture, see [PROFILE.md](PROFILE.md). Only the `WII_GX=0` build still drops the picture of a late field, to keep its sound.
 
 ## Movies (WP3-21)
 
@@ -94,6 +98,7 @@ Two temporary tests checked the saves. No race, renderer or sound check was run 
 
 - A replay (`autoplay.dmo`) gets no card and no settings, because a recording starts from its own state.
 - Live play now uses Ship3out's Options pages. G cannot draw the retail Audio Setup page and stopped there. The rows that do nothing on the Wii are hidden.
+- The setup pages in the pause menu show no rows. G sends those rows as `LinkMenu` glyphs, and `src/wii/host.c` discards them. Found in WP3-30, not fixed.
 - USB is not tested, because the smoke has only an SD card. Nothing is tested on hardware.
 
 ## Mesa version

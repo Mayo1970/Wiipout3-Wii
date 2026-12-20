@@ -13,7 +13,7 @@
 #ifdef WIIPOUT3_PROFILE
 #include "wii/profile.h"
 #endif
-#if defined(WIIPOUT3_GX) && !defined(SHIP_CLASSIC_RASTER)
+#ifdef WIIPOUT3_GX
 #include "wii/gpu_gx.h"
 #define GPU_GX 1
 #else
@@ -36,9 +36,9 @@ void (*gpu_list_profile)(bool entering);
 static uint8_t    vram_hi[VRAM_W * VRAM_H * 3];
 static ColourMode colour_mode = COLOUR_TRUNCATE;
 
-#if GPU_GX
-/* The Wii GX path draws into the EFB and keeps this VRAM up to date for every reader. */
-__attribute__((constructor)) static void gx_bind(void) { gpu_gx_vram(vram, vram_hi); }
+#if GPU_GX && !defined(SHIP_CLASSIC_RASTER)
+/* The Wii GX path draws into the EFB and brings this VRAM up to date before a reader needs it. */
+__attribute__((constructor)) static void gx_bind(void) { gpu_gx_vram(GPU_GX_GAME, vram); }
 #endif
 
 #ifndef SHIP_CLASSIC_RASTER
@@ -62,6 +62,9 @@ void (*gpu_texture_hook)(const uint16_t *, int, int, int, int);
 
 void gpu_observe_vram(void)
 {
+#if GPU_GX
+    gpu_gx_sync(0, 0, VRAM_W, VRAM_H);
+#endif
     if (gpu_texture_hook) gpu_texture_hook(vram, 0, 0, VRAM_W, VRAM_H);
 }
 #endif
@@ -1170,6 +1173,11 @@ static void fill_rect(void)
     Rgb c = colour_of(fifo[0]);
     int x = (int)(fifo[1] & 0x3F0), y = (int)((fifo[1] >> 16) & 0x1FF);
     int w = (int)(((fifo[2] & 0x3FF) + 15) & ~15), h = (int)((fifo[2] >> 16) & 0x1FF);
+#if GPU_GX
+    const GxArea area = gx_area(false);
+    if (gpu_gx_fill(x, y, w, h, c.r, c.g, c.b, &area)) return;
+    gpu_gx_before_write(x, y, w, h);
+#endif
     uint16_t colour = pack(c.r, c.g, c.b);
     Rgb      hi     = { clamp8(c.r), clamp8(c.g), clamp8(c.b) };
     /* x and w are whole multiples of sixteen, so each row is at most two
@@ -1188,8 +1196,7 @@ static void fill_rect(void)
         fill_run(line, w - run, colour, shadow);
     }
 #if GPU_GX
-    const GxArea area = gx_area(false);
-    gpu_gx_fill(x, y, w, h, c.r, c.g, c.b, &area);
+    gpu_gx_written(x, y, w, h);
 #endif
 }
 
@@ -1201,7 +1208,10 @@ static void copy_vram(void)
 #if GPU_GX
     /* A copy onto itself changes only mask bits, which the GX path does not keep. */
     const bool moves = sx != dx || sy != dy;
-    if (moves) gpu_gx_sync(sx, sy, w, h);
+    if (moves) {
+        gpu_gx_sync(sx, sy, w, h);
+        gpu_gx_before_write(dx, dy, w, h);
+    }
 #endif
     const Store st = store_now();
     for (int row = 0; row < h; row++)
@@ -1298,6 +1308,9 @@ static void run_command(void)
         xfer_h = (int)((((fifo[2] >> 16) - 1) & 0x1FF) + 1);
         xfer_col = xfer_row = 0;
         xfer_in = true;
+#if GPU_GX
+        gpu_gx_before_write(xfer_x, xfer_y, xfer_w, xfer_h);
+#endif
         return;
     }
     if (cmd >= 0xC0 && cmd < 0xE0) {                    /* VRAM to CPU */
@@ -1713,12 +1726,36 @@ void classic_raster_begin(uint16_t *pixels, ColourMode mode)
     vram = pixels;
     colour_mode = mode;
     batching = gpu_parallel_rows != NULL;
+#if GPU_GX
+    gpu_gx_vram(GPU_GX_SCENE, pixels);
+    gpu_gx_select(GPU_GX_SCENE);
+#endif
+}
+
+void classic_raster_sync(int x, int y, int width, int height)
+{
+#if GPU_GX
+    gpu_gx_select(GPU_GX_SCENE);
+    gpu_gx_sync(x, y, width, height);
+#else
+    (void)x; (void)y; (void)width; (void)height;
+#endif
 }
 
 void classic_raster_words(const uint32_t *words, unsigned count)
 {
     /* Packet words are PS1 memory: little-endian on every host. */
     const uint8_t *b = (const uint8_t *)words;
+#if GPU_GX
+    /* Whole primitives skip the per-word state machine. */
+    while (count && !xfer_in && !poly_active && !fifo_len) {
+        const unsigned n = command_length(__builtin_bswap32(*(const uint32_t *)b));
+        if (n > count || n > FIFO_MAX) break;
+        for (unsigned i = 0; i < n; ++i, b += 4) fifo[i] = __builtin_bswap32(*(const uint32_t *)b);
+        count -= n;
+        run_command();
+    }
+#endif
     for (unsigned i = 0; i < count; ++i, b += 4)
         classic_word(b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24);
 }
@@ -1727,6 +1764,13 @@ void classic_raster_rgb(uint8_t *out, int pitch, int x, int y, int width, int he
 {
     flush_draws();
     batching = false;
+#if GPU_GX
+    /* The window shows the drawn page itself (gpu_gx_picture). */
+    if (!out) {
+        vram = NULL;
+        return;
+    }
+#endif
     disp_w = width;
     disp_h = height;
     compose_display(out, pitch, x, y);

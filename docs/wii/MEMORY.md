@@ -28,6 +28,8 @@ The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 
 | Race packets | `packets` (8), `src/game/game_race_loop.c` | 256 KiB (262144 B) | MEM2 | Bulk | Draw packet buffer. |
 | Output list packets | `packets` (1), `src/game/output_list_render.c` | 32 KiB (33020 B) | MEM2 | Bulk | Draw packet buffer. |
 | GX GPU pool | taken from the MEM2 arena at G's first GX draw, `src/wii/gpu_gx.c` | 12.00 MiB (12582912 B) | MEM2 | Bulk | EFB write-back copy and staging buffer (1.29 MiB each), TLUT ring, texture pages (WP3-16). |
+| Scene heap | `heap`, `src/wii/mem2.c` | 14.00 MiB (14680064 B) | MEM2 | Bulk | The host's copy of the race scene that Classic draws (WP3-30). |
+| Classic VRAM and its shadow | `vram`, `vram_hi`, `src/gpu.c` built as `classic_raster.o` | 1.00 MiB + 1.50 MiB | MEM1, MEM2 | Hot, bulk | Classic has its own PS1 VRAM (WP3-30). |
 | Music ring | `music_ring`, `src/wii/music_stream.c` | 512 KiB (524288 B) | MEM2 | Bulk | FLAC frames that the decoder worker fills and G reads (WP3-20). The 4 KiB decode block is in MEM1. |
 | Music worker stack | `worker_stack`, `src/wii/music_stream.c` | 128 KiB (131072 B) | MEM2 | Bulk | LWP decoder thread at priority 72; dr_flac's open keeps a 66 KB struct on it (WP3-20). |
 | Sound output ring | `ring`, `src/wii/audio_out.c` | 32 KiB (32768 B) | MEM1 | Hot | 8192 stereo frames, read by ASND in 1024-frame blocks (WP3-20). |
@@ -59,6 +61,19 @@ MEM1 free stays above 4 MB at every phase. The lowest point was 5904 KB, in the 
 WP3-16 run (same demo, GX path): MEM1 peak low 3973 KB at the race (3998 KB with `WII_GX=0`), MEM2 free 21695 KB. MEM1 is now under the 4 MB rule in both builds, so the drop came before this task. The WP3-14 present buffers (1 MB picture texture, 256 KB FIFO) are most of it. The GX pool is in MEM2.
 
 The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fix, the MEM2 arena starts under the MEM2 statics and reads 55 MB free. `main()` moves `Arena2Lo` to `__wii_mem2_end` at boot. MEM2 free is then 33983 KB: from the statics' end to the arena top, less the IOS buffers.
+
+## WP3-30 run
+
+Gare d'Europa, a full race with the profile build. The link's 4 MB ring is gone, and the scene heap is new.
+
+| Phase | MEM1 free, 60 Hz | MEM1 free, PAL 576i | MEM2 free |
+|---|---|---|---|
+| start | 9791 KB | 9431 KB | 16735 KB |
+| race | 8122 KB | 7762 KB | 4447 KB |
+| race+1200 | 2796 KB | 2436 KB | 4447 KB |
+| finish | 1845 KB | 1485 KB | 4447 KB |
+
+MEM1 free goes down to 1485 KB on PAL 576i, below the old 4 MB rule. A race longer than these was not measured. The MEM2 numbers include the profile rows, which the normal build does not have.
 
 ## Earlier run with `game` in MEM1 (rejected)
 

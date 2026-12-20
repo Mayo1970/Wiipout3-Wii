@@ -1,10 +1,13 @@
-/* The GX path for G's GPU on the Wii. gpu.c decodes GP0 and hands primitives here; the EFB holds
- * one VRAM rectangle (the drawing area) and VRAM in RAM stays the copy that textures, reads and scanout use. */
+/* The GX path for the PS1 GPU on the Wii. gpu.c decodes GP0 and hands primitives here; the EFB holds one
+ * VRAM rectangle (the drawing area), and VRAM in RAM is brought up to date when the CPU reads it. */
 #ifndef SHIP_WII_GPU_GX_H
 #define SHIP_WII_GPU_GX_H
 
 #include <stdbool.h>
 #include <stdint.h>
+
+/* G's own VRAM, and the one that Classic draws G's recorded scenes into. One is selected at a time. */
+enum { GPU_GX_GAME, GPU_GX_SCENE, GPU_GX_CONTEXTS };
 
 /* Screen position after the drawing offset, texel coordinate and 8-bit colour, as gpu.c has them. */
 typedef struct {
@@ -23,7 +26,15 @@ typedef struct {
     bool mask_check;
 } GxArea;
 
-void gpu_gx_vram(uint16_t *vram, uint8_t *vram_hi);
+/* A picture inside an RGB5A3 texture of tex_w x tex_h; age changes with each new copy. */
+typedef struct {
+    void *data;
+    int tex_w, tex_h, x, y;
+    uint32_t age;
+} GxPicture;
+
+void gpu_gx_vram(int context, uint16_t *vram);
+void gpu_gx_select(int context);
 void gpu_gx_colour(int mode);
 
 /* False when GX cannot draw the primitive: gpu.c rasterises it between gpu_gx_soft_begin and _end. */
@@ -33,13 +44,23 @@ bool gpu_gx_line(const GxVertex *v, bool semi, int blend, bool dither, const GxA
 void gpu_gx_soft_begin(const GxArea *a);
 void gpu_gx_soft_end(const GxArea *a);
 
-/* Rectangles may wrap around VRAM. sync brings the EFB's pixels into RAM before RAM is read;
- * written follows a write to RAM; fill follows GP0(0x02), which RAM already has, in drawing area a. */
+/* Rectangles may wrap around VRAM. sync brings drawn pixels into RAM before RAM is read there;
+ * before_write and written go around a write to RAM. */
 void gpu_gx_sync(int x, int y, int w, int h);
+void gpu_gx_before_write(int x, int y, int w, int h);
 void gpu_gx_written(int x, int y, int w, int h);
-void gpu_gx_fill(int x, int y, int w, int h, int r, int g, int b, const GxArea *a);
+/* GP0(0x02) in drawing area a. False when RAM must take the fill instead. */
+bool gpu_gx_fill(int x, int y, int w, int h, int r, int g, int b, const GxArea *a);
 
-/* The window thread calls this before it draws: the EFB is the window's until G draws again. */
+/* Makes the calling thread the one that writes GX commands. */
+void gpu_gx_take(void);
+/* The window calls this before it draws: the EFB is the window's until a primitive is drawn again. */
 void gpu_gx_yield(void);
+/* The displayed rectangle as a texture, when GX drew it last; false when RAM has it. */
+bool gpu_gx_picture(int x, int y, int w, int h, GxPicture *out);
+/* VRAM itself, with the rectangle up to date. */
+const uint16_t *gpu_gx_pixels(int x, int y, int w, int h);
+/* Changes when a write or a drawing touches the rectangle. */
+uint32_t gpu_gx_version(int x, int y, int w, int h);
 
 #endif

@@ -2,7 +2,11 @@
  * below); MAC1..3 accumulate across 44 bits, so accumulation is int64_t. */
 
 #include "wipe/gte.h"
+/* The header may put inline versions over these names. */
+#undef gte_read_data
+#undef gte_write_data
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -457,9 +461,78 @@ static int64_t divide(Gte *g)
 
 /* ---- operations -------------------------------------------------------- */
 
+/* floor((m * v) / 4096) over three products, whose plain sum can pass 32 bits. */
+static inline int32_t rotate_row(const int16_t m[3], const int16_t vec[3])
+{
+    const int32_t a = m[0] * vec[0], b = m[1] * vec[1], c = m[2] * vec[2];
+    return (a >> 12) + (b >> 12) + (c >> 12) + (((a & 4095) + (b & 4095) + (c & 4095)) >> 12);
+}
+
+/* op_rtps with sf = 12 and a translation too small for any accumulator overflow: the same
+ * results and flags in 32-bit steps, for hosts without 64-bit registers. */
+static void rtps_small(Gte *g, const int16_t *vec, int lm, int depth)
+{
+    const int32_t x = g->tr[0] + rotate_row(g->rt[0], vec), y = g->tr[1] + rotate_row(g->rt[1], vec);
+    const int32_t z = g->tr[2] + rotate_row(g->rt[2], vec);
+    g->mac[1] = x;
+    g->mac[2] = y;
+    g->mac[3] = z;
+    g->ir[1] = saturate_ir(g, 1, x, lm);
+    g->ir[2] = saturate_ir(g, 2, y, lm);
+    if (z != (int16_t)z) set_flag(g, 22);
+    const int32_t low = lm ? 0 : -0x8000;
+    g->ir[3] = (int16_t)(z < low ? low : z > 0x7FFF ? 0x7FFF : z);
+    push_sz(g, saturate_sz3(g, z));
+    const int32_t quotient = (int32_t)divide(g);
+    const int64_t sx = check_mac0(g, (int64_t)quotient * g->ir[1] + g->ofx);
+    const int64_t sy = check_mac0(g, (int64_t)quotient * g->ir[2] + g->ofy);
+    g->mac[0] = (int32_t)sy;
+    push_sxy(g, saturate_sxy(g, sar(sx, 16), 14), saturate_sxy(g, sar(sy, 16), 13));
+    if (depth) {
+        const int64_t value = check_mac0(g, (int64_t)quotient * g->dqa + g->dqb);
+        g->mac[0] = (int32_t)value;
+        g->ir[0] = saturate_ir0(g, sar(value, 12));
+    }
+}
+
+static inline bool small_translation(int32_t t)
+{
+    return (uint32_t)t + (1u << 28) < (1u << 29);
+}
+
+bool gte_project(const Gte *g, const int16_t vec[3], uint32_t *xy, uint32_t *depth)
+{
+    if (!small_translation(g->tr[0]) || !small_translation(g->tr[1]) || !small_translation(g->tr[2])) return false;
+    int32_t x = g->tr[0] + rotate_row(g->rt[0], vec), y = g->tr[1] + rotate_row(g->rt[1], vec);
+    const int32_t z = g->tr[2] + rotate_row(g->rt[2], vec);
+    x = x < -0x8000 ? -0x8000 : x > 0x7FFF ? 0x7FFF : x;
+    y = y < -0x8000 ? -0x8000 : y > 0x7FFF ? 0x7FFF : y;
+    const uint32_t sz = z < 0 ? 0 : z > 0xFFFF ? 0xFFFF : (uint32_t)z;
+    uint32_t quotient = 0x1FFFF;
+    if (g->h < sz * 2) {
+        const int shift = __builtin_clz(sz) - 16;
+        const uint32_t divisor = sz << shift;
+        const uint32_t u = unr_table[(divisor - 0x7FC0) >> 7] + 0x101;
+        const uint32_t step = (0x80u + ((0x2000080u - divisor * u) >> 8) * u) >> 8;
+        const uint64_t result = ((uint64_t)((uint32_t)g->h << shift) * step + 0x8000) >> 16;
+        if (result < 0x1FFFF) quotient = (uint32_t)result;
+    }
+    int32_t sx = (int32_t)(((int64_t)(int32_t)quotient * x + g->ofx) >> 16);
+    int32_t sy = (int32_t)(((int64_t)(int32_t)quotient * y + g->ofy) >> 16);
+    sx = sx < -0x400 ? -0x400 : sx > 0x3FF ? 0x3FF : sx;
+    sy = sy < -0x400 ? -0x400 : sy > 0x3FF ? 0x3FF : sy;
+    *xy = (uint16_t)sx | (uint32_t)(uint16_t)sy << 16;
+    *depth = sz;
+    return true;
+}
+
 static void op_rtps(Gte *g, int index, int sf, int lm, int depth)
 {
     const int16_t *vec = g->v[index];
+    if (sf == 12 && small_translation(g->tr[0]) && small_translation(g->tr[1]) && small_translation(g->tr[2])) {
+        rtps_small(g, vec, lm, depth);
+        return;
+    }
     int64_t full = 0;
     for (int row = 0; row < 3; row++) {
         int64_t acc = check_mac(g, row + 1, (int64_t)g->tr[row] * 4096);

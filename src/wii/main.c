@@ -15,6 +15,11 @@
 #include "mem_report.h"
 #include "profile.h"
 #include "saves.h"
+#ifdef WIIPOUT3_GX
+#include "../../include/wipe/gpu.h"
+#include "gpu_gx.h"
+#include "scene_view.h"
+#endif
 #include "shots.h"
 #include "video.h"
 
@@ -166,12 +171,16 @@ enum { AUDIO_RATE = 44100, LATE_US = 50000, HALF_FIELD_US = 8333, FIELD_US = 200
 
 /* G's due time in ticks: each reply's SPU duration is added as it arrives. */
 static uint64_t pace_due;
+/* The game's own clock, counted in the sound it made, and the length of its last field. */
+static uint64_t game_ns, field_ns;
 
 static void host_sound(void *ctx, const int16_t *pcm, uint32_t frames)
 {
     (void)ctx;
     audio_submit(pcm, frames);
     pace_due += microsecs_to_ticks((uint64_t)frames * 1000000 / AUDIO_RATE);
+    field_ns = (uint64_t)frames * 1000000000 / AUDIO_RATE;
+    game_ns += field_ns;
 }
 
 /* A vsync wait is idle time for the profiler; the caller's slot comes back after it. */
@@ -182,12 +191,78 @@ static void vsync_idle(void)
     profile_enter(slot);
 }
 
-/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
- * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
-static void host_frame_wait(void *ctx)
+#ifdef WIIPOUT3_GX
+/* Shots compare with G's own PAL pictures, so they get each scene as it is, not the race in between. */
+#ifdef WIIPOUT3_SHOTS
+static const bool in_between = false;
+#else
+static const bool in_between = true;
+#endif
+/* The last reply, while the race is drawn from its scenes. */
+static const LinkFrame *scene_frame;
+static bool steady;
+static uint32_t pictures;
+static uint64_t display_ns;
+
+enum { NTSC_FIELD_NS = 16683333, CATCH_UP_FIELDS = 3, LEAD_PICTURES = 3 };
+
+static const char *host_scene(void *ctx, const LinkFrame *frame, const uint8_t *section, size_t bytes)
 {
     (void)ctx;
-    saves_tick();
+    const ProfileSlot slot = profile_enter(PROFILE_SCENE);
+    const char *error = scene_view_read(section, bytes, in_between && !frame->pause_picture ? game_ns : 0);
+    profile_enter(slot);
+    return error;
+}
+
+static void draw_scene(uint64_t at_ns)
+{
+    int x, y;
+    const ProfileSlot slot = profile_enter(PROFILE_VIEW);
+    if (!scene_view_draw(at_ns, (int)scene_frame->width, (int)scene_frame->height, &x, &y)) abort();
+    profile_enter(PROFILE_PRESENT);
+    video_present(scene_frame, x, y);
+    gpu_gx_select(GPU_GX_GAME);
+    profile_enter(slot);
+}
+
+/* One picture for each vsync up to the next field of the game. The display's clock leads: the game and
+ * the sound follow it, so the motion stays even, and the sound's own rate control takes up the rest. */
+static void draw_between_fields(void)
+{
+    const uint64_t period = video_is_60hz() ? NTSC_FIELD_NS : field_ns, end = game_ns + field_ns;
+    if (!steady) {
+        steady = true;
+        display_ns = game_ns;
+        pictures = 0;
+    }
+    while (display_ns < end) {
+        // A missed vsync is time that passed without a picture: the game catches up on it.
+        const uint32_t lost = video_missed();
+        profile_missed(lost);
+        display_ns += period * (lost < CATCH_UP_FIELDS ? lost : CATCH_UP_FIELDS);
+        if (display_ns >= end) break;
+        draw_scene(display_ns);
+        display_ns += period;
+        // The first pictures fill the empty buffers, so the one before the race may stay a vsync longer.
+        if (++pictures == LEAD_PICTURES) video_steady(true);
+        profile_field(scene_frame);
+    }
+}
+
+static void stop_steady(void)
+{
+    if (!steady) return;
+    steady = false;
+    video_steady(false);
+    pace_due = gettime();
+}
+#endif
+
+/* G runs a 20 ms PAL field; 60 Hz vsyncs are 16.7 ms, so on 60 Hz extra vsyncs fill the gap.
+ * A late G gets no vsync wait, which would cost up to a field and starve the sound. */
+static void wait_for_field(void)
+{
     const uint64_t now = gettime();
     if (now > pace_due + microsecs_to_ticks(LATE_US)) pace_due = now;
     if (now >= pace_due) return;
@@ -201,8 +276,26 @@ static void host_frame_wait(void *ctx)
     }
 }
 
-/* Profiles and shots need every field's picture, late or not. */
-#if !defined(WIIPOUT3_SHOTS) && !defined(WIIPOUT3_PROFILE)
+/* The last reply; the host core keeps it until the next one. */
+static const LinkFrame *last_frame;
+
+static void host_frame_wait(void *ctx)
+{
+    (void)ctx;
+    saves_tick();
+#ifdef WIIPOUT3_GX
+    if (scene_frame && in_between) {
+        draw_between_fields();
+        return;
+    }
+    stop_steady();
+#endif
+    wait_for_field();
+    if (last_frame) profile_field(last_frame);
+}
+
+/* Profiles and shots need every field's picture, late or not. With GX a picture costs little. */
+#if !defined(WIIPOUT3_GX) && !defined(WIIPOUT3_SHOTS) && !defined(WIIPOUT3_PROFILE)
 #define SKIP_LATE_PICTURES
 #endif
 
@@ -237,23 +330,48 @@ static void load_shots(const char *root)
     text[n] = '\0';
     if (!shots_parse(&shots, text)) SYS_Report("WIIPOUT3_SHOT list missing or bad\n");
 }
+
+#ifdef WIIPOUT3_GX
+/* Dolphin's software Vulkan leaks several MB per race picture, so the pictures far from a shot are not drawn. */
+static bool shot_is_near(uint32_t frame)
+{
+    enum { LEAD_FRAMES = 60 };
+    return !shots_finished(&shots) && frame + LEAD_FRAMES >= shots.list[shots.next].frame;
+}
+#endif
+#elif defined WIIPOUT3_GX
+static bool shot_is_near(uint32_t frame) { (void)frame; return true; }
 #endif
 
 static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
 {
     (void)ctx;
+    last_frame = frame;
+#ifdef WIIPOUT3_GX
+    (void)rgb;
+    const bool race = frame->phase == PHASE_RACE && frame->scene_bytes && scene_view_ready();
+    scene_frame = race ? frame : NULL;
+    if (race && !in_between) {
+        if (shot_is_near(frame->frame)) draw_scene(0);
+    } else if (!race) {
+        int x, y, w, h;
+        gpu_display_rect(&x, &y, &w, &h);
+        const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
+        video_present(frame, x, y);
+        profile_enter(slot);
+    }
+#else
 #ifdef SKIP_LATE_PICTURES
     movie = frame->rgb24;
-    // Without the vsync wait, the other XFB can still be on screen.
-    if (video_flip_pending()) return;
-#elif defined(WIIPOUT3_PROFILE)
-    while (video_flip_pending()) vsync_idle();
+    // A late field does not wait for a free frame buffer.
+    if (video_queued() > 1) return;
 #endif
     const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
     video_present(frame, rgb);
     profile_enter(slot);
+#endif
 #ifdef WIIPOUT3_SHOTS
-    const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
+    const Shot *shot = shots_due(&shots, frame->frame, true);
     if (!shot) return;
     SYS_Report("WIIPOUT3_SHOT %s frame %u %ux%u\n", shot->name, frame->frame, frame->width, frame->height);
     // The smoke copies a frame dump seconds after the report, so the shot stays on screen until then.
@@ -337,9 +455,16 @@ int main(void)
         saves_open(drive);
     }
     const HostPlatform platform = {NULL, spawn, join, host_exit_requested, host_frame_wait, host_report,
-                                   host_memory, host_present, host_input, host_sound,
+                                   host_memory, host_present,
+#ifdef WIIPOUT3_GX
+                                   .picture_in_place = true,
+                                   .scene = host_scene,
+                                   .scene_flags = in_between ? 0 : LINK_SCENE_CLASSIC_PAL,
+#endif
+                                   .input = host_input,
+                                   .sound = host_sound,
 #ifdef SKIP_LATE_PICTURES
-                                   host_skip_picture,
+                                   .skip_picture = host_skip_picture,
 #endif
                                    .options = demo ? NULL : saves_options(),
                                    .options_changed = host_options_changed,

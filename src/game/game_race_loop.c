@@ -53,6 +53,9 @@ void ship_game_race_restart(ShipGame *game, int32_t mode)
         replay->capture = !game->frontend_result && ((flags &
             (LINK_SETTINGS_FAST_MENU | LINK_SETTINGS_PRESENTATION | LINK_SETTINGS_GAME_MENU)) ||
             (race_phase == 1 && getenv("SHIP3OUT_TRIALS")));
+#ifdef __wii__
+        replay->capture &= race_phase == 1;
+#endif
         memset(race->airbrakes, 0, sizeof race->airbrakes);
     }
     memset(race->next_hyperthrust, 0, sizeof race->next_hyperthrust);

@@ -105,7 +105,14 @@ typedef struct {
     ControlState control;
     uint16_t airbrakes;
 } ShipReplayInput;
-enum { SHIP_REPLAY_STEPS = 8 };
+#ifdef __wii__
+/* The Wii only records for Time Trial files, which hold the player's PAL poses: 24 MB cannot hold a race of all ships. */
+enum { SHIP_REPLAY_STEPS = 1, SHIP_REPLAY_SHIPS = 1 };
+#else
+enum { SHIP_REPLAY_STEPS = 8, SHIP_REPLAY_SHIPS = 15 };
+#endif
+/* The slot of a ship's pose in a frame. */
+static inline unsigned ship_replay_slot(unsigned ship) { return SHIP_REPLAY_SHIPS == 1 ? 0 : ship; }
 
 typedef struct {
     int32_t clock;
@@ -114,7 +121,7 @@ typedef struct {
     uint8_t steps; /* the update's PAL 2X-8X rate; 0 or 1 replays no substeps */
     bool substep_actions; /* later ControlStates carry effective action edges */
     ShipReplayInput input[2][SHIP_REPLAY_STEPS]; /* per port; [0] is the PAL update's */
-    ShipReplayPose ship[15];
+    ShipReplayPose ship[SHIP_REPLAY_SHIPS];
 } ShipReplayFrame;
 
 typedef struct {

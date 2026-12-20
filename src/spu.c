@@ -15,6 +15,13 @@
 #define SPU_END    0x1F801E00u
 #define RAM_MASK   (SPU_RAM_SIZE - 1u)
 
+#ifdef SPU_MIX_STATS
+unsigned spu_mix_stat[2];   /* samples in the block path, in the per-sample path */
+#define SPU_COUNT(k, n) (spu_mix_stat[k] += (n))
+#else
+#define SPU_COUNT(k, n) ((void)0)
+#endif
+
 /* Null unless a host-side capture wants the write stream; see wipe/spu.h. */
 SpuWriteRegHook spu_write_reg_hook;
 SpuWriteRamHook spu_write_ram_hook;
@@ -196,7 +203,22 @@ static void env_reset(Env *e, uint8_t rate, uint8_t rate_mask,
     }
 }
 
-static bool env_tick(Env *e, int16_t *level)
+/* The inline path covers linear envelopes between counter wraps. */
+static bool env_tick_slow(Env *e, int16_t *level);
+
+static inline bool env_tick(Env *e, int16_t *level)
+{
+    if (!e->exponential) {
+        uint32_t c = e->counter + e->counter_increment;
+        if (!(c & 0x8000)) {
+            e->counter = c;
+            return true;
+        }
+    }
+    return env_tick_slow(e, level);
+}
+
+static bool env_tick_slow(Env *e, int16_t *level)
 {
     uint32_t inc = e->counter_increment;
     int32_t step = e->step;
@@ -242,9 +264,14 @@ static void sweep_reset(Sweep *s, uint16_t reg)
     s->envelope_active = s->env.counter_increment > 0;
 }
 
-static void sweep_tick(Sweep *s)
+static void sweep_tick_active(Sweep *s)
 {
-    if (s->envelope_active) s->envelope_active = env_tick(&s->env, &s->current_level);
+    s->envelope_active = env_tick(&s->env, &s->current_level);
+}
+
+static inline void sweep_tick(Sweep *s)
+{
+    if (s->envelope_active) sweep_tick_active(s);
 }
 
 /* ---- keying ------------------------------------------------------------- */
@@ -375,34 +402,45 @@ static void voice_decode_block(Voice *v, const uint8_t *block)
 
     uint8_t shift = block[0] & 0x0F;
     if (shift > 12) shift = 9;
-    uint8_t filter = block[0] >> 4;
-    int16_t s0 = v->adpcm_last_samples[0];
-    int16_t s1 = v->adpcm_last_samples[1];
+    const int32_t fp = FILTER_POS[block[0] >> 4];
+    const int32_t fn = FILTER_NEG[block[0] >> 4];
+    int32_t s0 = v->adpcm_last_samples[0];
+    int32_t s1 = v->adpcm_last_samples[1];
+    int16_t *dst = &v->block_samples[3];
 
-    for (int i = 0; i < 28; i++) {
-        int32_t sample = (int32_t)(int16_t)(uint16_t)
-            (((i & 1) ? (block[2 + (i >> 1)] >> 4) : (block[2 + (i >> 1)] & 0x0F)) << 12) >> shift;
-        sample += ((int32_t)s0 * FILTER_POS[filter]) >> 6;
-        sample += ((int32_t)s1 * FILTER_NEG[filter]) >> 6;
-        s1 = s0;
-        v->block_samples[3 + i] = s0 = (int16_t)clamp16(sample);
+    for (int j = 0; j < 14; j++) {
+        uint8_t b = block[2 + j];
+        for (int h = 0; h < 2; h++) {
+            int32_t nib = h ? (b >> 4) : (b & 0x0F);
+            int32_t sample = (int32_t)(int16_t)(uint16_t)(nib << 12) >> shift;
+            sample += (s0 * fp) >> 6;
+            sample += (s1 * fn) >> 6;
+            s1 = s0;
+            s0 = clamp16(sample);
+            dst[2 * j + h] = (int16_t)s0;
+        }
     }
-    v->adpcm_last_samples[0] = s0;
-    v->adpcm_last_samples[1] = s1;
+    v->adpcm_last_samples[0] = (int16_t)s0;
+    v->adpcm_last_samples[1] = (int16_t)s1;
     v->block_flags = block[1];
 }
 
 /* Each product keeps one fractional bit before the sum; rounding only the sum
  * differs from hardware captures. */
+static int32_t interpolate_at(const int16_t *samples, uint32_t counter)
+{
+    unsigned i = (counter >> 4) & 0xFF;
+    unsigned s = 3 + ((counter >> 12) & 0x1F);
+    int32_t out = ((int32_t)gauss[0x0FF - i] * samples[s - 3]) >> 14;
+    out += ((int32_t)gauss[0x1FF - i] * samples[s - 2]) >> 14;
+    out += ((int32_t)gauss[0x100 + i] * samples[s - 1]) >> 14;
+    out += ((int32_t)gauss[0x000 + i] * samples[s]) >> 14;
+    return out >> 1;
+}
+
 static int32_t voice_interpolate(const Voice *v)
 {
-    unsigned i = (v->counter >> 4) & 0xFF;
-    unsigned s = 3 + ((v->counter >> 12) & 0x1F);
-    int32_t out = ((int32_t)gauss[0x0FF - i] * v->block_samples[s - 3]) >> 14;
-    out += ((int32_t)gauss[0x1FF - i] * v->block_samples[s - 2]) >> 14;
-    out += ((int32_t)gauss[0x100 + i] * v->block_samples[s - 1]) >> 14;
-    out += ((int32_t)gauss[0x000 + i] * v->block_samples[s]) >> 14;
-    return out >> 1;
+    return interpolate_at(v->block_samples, v->counter);
 }
 
 static bool voice_noise(unsigned n)  { return (non >> n) & 1u; }
@@ -471,6 +509,155 @@ static void sample_voice(unsigned n, int32_t *out_l, int32_t *out_r)
     sweep_tick(&v->right);
 }
 
+/* ---- one voice over a block -------------------------------------------- */
+
+#define SPU_BLOCK 64
+
+static int32_t blk_vol[SPU_VOICES][SPU_BLOCK];   /* last_volume, per sample */
+static int32_t blk_sum[4][SPU_BLOCK];            /* dry L/R, then reverb L/R */
+static uint32_t blk_noise[SPU_BLOCK];            /* noise_level before each sample */
+
+/* How many of the next ADSR ticks, up to limit, only advance its counter; inc gets their increment. */
+static unsigned adsr_still(Voice *v, unsigned limit, uint32_t *inc)
+{
+    Env *e = &v->adsr;
+    const int16_t level = (int16_t)v->regs[VR_ENVX];
+    *inc = e->counter_increment;
+    if (v->phase != PH_SUSTAIN &&
+        (v->phase == PH_DECAY ? level < v->adsr_target
+         : e->decreasing ? level <= v->adsr_target : level >= v->adsr_target))
+        return 0;
+    if (e->exponential && !e->decreasing && level >= 0x6000 && e->rate >= 40)
+        *inc >>= e->rate >= 44 ? 2 : 1;
+    /* At its end the level takes a step on every tick and is clamped back: the game's usual sustain. */
+    if (*inc == 0x8000 && !e->phase_invert && (e->decreasing ? level == 0 : level == 0x7FFF && e->step >= 0)) {
+        e->counter = 0;
+        *inc = 0;
+        return limit;
+    }
+    if (!*inc || e->counter + limit * *inc < 0x8000) return limit;
+    return *inc > 0x7FFF - e->counter ? 0 : (0x7FFF - e->counter) / *inc;
+}
+
+/* sample_voice() for len samples with the IRQ flag clear, voice-major. */
+static void voice_block(unsigned n, unsigned len)
+{
+    Voice *v = &voice[n];
+    int32_t *vol = blk_vol[n];
+    int32_t *sum_l = blk_sum[0], *sum_r = blk_sum[1];
+    int32_t *rev_l = blk_sum[2], *rev_r = blk_sum[3];
+    const uint32_t bit = 1u << n;
+    const bool noise = voice_noise(n);
+    const bool to_reverb = (eon & bit) != 0;
+    const bool pitch_mod = n > 0 && (pmon & bit) != 0;
+    const int32_t *prev = blk_vol[n > 0 ? n - 1 : 0];
+    const bool steady = !noise && !pitch_mod;
+
+    if (v->phase == PH_OFF) {
+        memset(vol, 0, len * sizeof *vol);
+        v->last_volume = 0;
+        return;
+    }
+    /* Only the interpolation reads the counter; it is written back at the end. */
+    uint32_t counter = v->counter;
+    for (unsigned i = 0; i < len; i++) {
+        if (v->phase == PH_OFF) {
+            vol[i] = 0;
+            continue;
+        }
+        if (!v->has_samples) {
+            if (v->key_on_delay) {
+                if (v->key_on_delay == 4) endx &= ~bit;
+                v->key_on_delay--;
+                vol[i] = 0;
+                continue;
+            }
+            uint8_t block[16];
+            read_adpcm_block(v->current_address, block);
+            voice_decode_block(v, block);
+            v->has_samples = true;
+            if ((v->block_flags & 0x04) && !v->ignore_loop_address)
+                v->regs[VR_REPEAT] = v->current_address;
+        }
+
+        if (steady && !v->left.envelope_active && !v->right.envelope_active) {
+            /* Samples in which neither the levels nor the ADPCM block change. */
+            const uint32_t step = v->regs[VR_PITCH] > 0x3FFF ? 0x3FFF : v->regs[VR_PITCH];
+            uint32_t inc;
+            unsigned run = adsr_still(v, len - i, &inc);
+            if (counter + run * step >= 28u << 12) run = ((28u << 12) - 1 - counter) / step;
+            if (run) {
+                const int32_t level = (int16_t)v->regs[VR_ENVX];
+                v->adsr.counter += run * inc;
+                if (level) {
+                    const int32_t vol_l = v->left.current_level, vol_r = v->right.current_level;
+                    for (const unsigned end = i + run; i < end; i++, counter += step) {
+                        const int32_t volume = (interpolate_at(v->block_samples, counter) * level) >> 15;
+                        const int32_t out_l = (volume * vol_l) >> 15, out_r = (volume * vol_r) >> 15;
+                        vol[i] = volume;
+                        sum_l[i] += out_l;
+                        sum_r[i] += out_r;
+                        if (to_reverb) {
+                            rev_l[i] += out_l;
+                            rev_r[i] += out_r;
+                        }
+                    }
+                } else {
+                    memset(vol + i, 0, run * sizeof *vol);
+                    counter += run * step;
+                    i += run;
+                }
+                i--;
+                continue;
+            }
+        }
+
+        int32_t volume = 0;
+        if (v->regs[VR_ENVX] != 0) {
+            int32_t sample = noise ? (int16_t)(uint16_t)blk_noise[i]
+                                   : interpolate_at(v->block_samples, counter);
+            volume = (sample * (int16_t)v->regs[VR_ENVX]) >> 15;
+        }
+        vol[i] = volume;
+        voice_tick_adsr(v);
+
+        uint16_t step = v->regs[VR_PITCH];
+        if (pitch_mod) {
+            int32_t factor = (prev[i] < -0x8000 ? -0x8000
+                              : prev[i] > 0x7FFF ? 0x7FFF
+                              : prev[i]) + 0x8000;
+            step = (uint16_t)(((int32_t)(int16_t)step * factor) >> 15);
+        }
+        if (step > 0x3FFF) step = 0x3FFF;
+
+        counter += step;
+        if (((counter >> 12) & 0x1F) >= 28) {
+            counter -= 28u << 12;
+            v->has_samples = false;
+            v->current_address += 2;
+            if (v->block_flags & 0x01) {
+                endx |= bit;
+                v->current_address = v->regs[VR_REPEAT] & ~1u;
+                if (!(v->block_flags & 0x02) && !noise)
+                    voice_force_off(v);
+            }
+        }
+
+        int32_t out_l = (volume * v->left.current_level) >> 15;
+        int32_t out_r = (volume * v->right.current_level) >> 15;
+        sum_l[i] += out_l;
+        sum_r[i] += out_r;
+        if (to_reverb) {
+            rev_l[i] += out_l;
+            rev_r[i] += out_r;
+        }
+        sweep_tick(&v->left);
+        sweep_tick(&v->right);
+    }
+    v->counter = counter;
+    v->last_volume = vol[len - 1];
+}
+
 /* ---- the noise generator ------------------------------------------------ */
 
 static void update_noise(void)
@@ -506,24 +693,24 @@ static const int32_t RSC[20] = {
     0x0023, -0x000A, 0x0002, -0x0001,
 };
 
-static uint32_t reverb_memory_address(uint32_t address)
+static uint32_t reverb_memory_address(uint32_t cur, uint32_t address)
 {
     const uint32_t mask = 0x3FFFF;
-    uint32_t offset = rev_cur + (address & mask);
+    uint32_t offset = cur + (address & mask);
     offset += rev_base & (uint32_t)((int32_t)(offset << 13) >> 31);
     return (offset & mask) * 2;
 }
 
 static int16_t reverb_read(uint32_t address, int32_t offset)
 {
-    uint32_t a = reverb_memory_address((address << 2) + (uint32_t)offset);
+    uint32_t a = reverb_memory_address(rev_cur, (address << 2) + (uint32_t)offset);
     uint16_t data = (uint16_t)ram[a] | ((uint16_t)ram[a + 1] << 8);
     return data <= INT16_MAX ? (int16_t)data : (int16_t)((int32_t)data - 65536);
 }
 
 static void reverb_write(uint32_t address, int16_t data)
 {
-    uint32_t a = reverb_memory_address(address << 2);
+    uint32_t a = reverb_memory_address(rev_cur, address << 2);
     uint16_t bits = (uint16_t)data;
     ram[a] = (uint8_t)bits;
     ram[a + 1] = (uint8_t)(bits >> 8);
@@ -550,10 +737,10 @@ static void process_reverb(int32_t left_in, int32_t right_in,
         int32_t down[2];
         for (unsigned ch = 0; ch < 2; ch++) {
             const int16_t *src = &rev_down[ch][(rev_pos - 38) & 0x3F];
-            int32_t acc = 0;
-            for (int k = 0; k < 20; k++)
-                acc += RSC[k] * (int32_t)src[2 * k];
-            down[ch] = clamp16((acc + 0x4000 * (int32_t)src[19]) >> 15);
+            int32_t acc = 0x4000 * (int32_t)src[19];
+            for (int k = 0; k < 10; k++)
+                acc += RSC[k] * ((int32_t)src[2 * k] + (int32_t)src[38 - 2 * k]);
+            down[ch] = clamp16(acc >> 15);
         }
 
         for (unsigned ch = 0; ch < 2; ch++) {
@@ -609,8 +796,8 @@ static void process_reverb(int32_t left_in, int32_t right_in,
         for (unsigned ch = 0; ch < 2; ch++) {
             const int16_t *src = &rev_up[ch][((rev_pos >> 1) - 19) & 0x1F];
             int32_t acc = 0;
-            for (int k = 0; k < 20; k++)
-                acc += RSC[k] * (int32_t)src[k];
+            for (int k = 0; k < 10; k++)
+                acc += RSC[k] * ((int32_t)src[k] + (int32_t)src[19 - k]);
             out[ch] = clamp16(acc >> 14);
         }
     } else {
@@ -634,20 +821,11 @@ static void write_capture(unsigned index, int16_t value)
     ram[a + 1] = (uint8_t)(bits >> 8);
 }
 
-static void mix_frame(int16_t *out, int16_t cd_left, int16_t cd_right)
+/* Everything after the voices, for one sample. */
+static void mix_tail(int16_t *out, int32_t left_sum, int32_t right_sum,
+                     int32_t rev_in_l, int32_t rev_in_r, int16_t cd_left, int16_t cd_right,
+                     int32_t cap1, int32_t cap3)
 {
-    int32_t left_sum = 0, right_sum = 0, rev_in_l = 0, rev_in_r = 0;
-    uint32_t ron = eon;
-
-    for (unsigned n = 0; n < SPU_VOICES; n++) {
-        int32_t l, r;
-        sample_voice(n, &l, &r);
-        left_sum += l;
-        right_sum += r;
-        if (ron & 1u) { rev_in_l += l; rev_in_r += r; }
-        ron >>= 1;
-    }
-
     if (!(spucnt & 0x4000)) {
         left_sum = right_sum = rev_in_l = rev_in_r = 0;
     }
@@ -660,7 +838,6 @@ static void mix_frame(int16_t *out, int16_t cd_left, int16_t cd_right)
         left_sum+=left; right_sum+=right;
         if (spucnt & 4) { rev_in_l+=left; rev_in_r+=right; }
     }
-    update_noise();
 
     int32_t rev_l, rev_r;
     process_reverb(clamp16(rev_in_l), clamp16(rev_in_r), &rev_l, &rev_r);
@@ -675,10 +852,113 @@ static void mix_frame(int16_t *out, int16_t cd_left, int16_t cd_right)
     /* Capture buffers: CD before input gain, voice 1 and voice 3. */
     write_capture(0, cd_left);
     write_capture(1, cd_right);
-    write_capture(2, (int16_t)clamp16(voice[1].last_volume));
-    write_capture(3, (int16_t)clamp16(voice[3].last_volume));
+    write_capture(2, (int16_t)clamp16(cap1));
+    write_capture(3, (int16_t)clamp16(cap3));
     capture_position = (uint16_t)((capture_position + 2) % 0x400);
     capture_half = capture_position >= 0x200;
+}
+
+/* The per-sample path: every voice, then the tail. */
+static void mix_frame(int16_t *out, int16_t cd_left, int16_t cd_right)
+{
+    int32_t left_sum = 0, right_sum = 0, rev_in_l = 0, rev_in_r = 0;
+    uint32_t ron = eon;
+
+    for (unsigned n = 0; n < SPU_VOICES; n++) {
+        int32_t l, r;
+        sample_voice(n, &l, &r);
+        left_sum += l;
+        right_sum += r;
+        if (ron & 1u) { rev_in_l += l; rev_in_r += r; }
+        ron >>= 1;
+    }
+
+    update_noise();
+    mix_tail(out, left_sum, right_sum, rev_in_l, rev_in_r, cd_left, cd_right,
+             voice[1].last_volume, voice[3].last_volume);
+}
+
+/* Blocks of sound RAM written in this block (one bit per 16 bytes), and the list to
+ * clear them by. */
+static uint8_t  wrote_block[SPU_RAM_SIZE / 16 / 8];
+static uint16_t wrote_list[8 * SPU_BLOCK / 2 + 4 * SPU_BLOCK];
+
+/* Voice reads (at most 11 blocks past a start per block) must avoid the blocks the
+ * reverb and capture write; the repeat window counts only once an end flag is seen. */
+#define HAZARD_SPAN 24
+
+static bool hazard_window(uint32_t first)
+{
+    for (unsigned k = 0; k < HAZARD_SPAN; k++) {
+        uint32_t b = (first + k) & 0x7FFF;
+        if ((wrote_block[b >> 3] >> (b & 7)) & 1)
+            return true;
+    }
+    return false;
+}
+
+/* Whether every voice reads between the capture buffers and the reverb's work area. */
+static bool clear_of_writes(void)
+{
+    const uint32_t end = spucnt & 0x80 ? rev_base >> 3 : SPU_RAM_SIZE / 16;
+    if ((spucnt & 0x80) && rev_cur < rev_base) return false;
+    for (unsigned n = 0; n < SPU_VOICES; n++) {
+        const Voice *v = &voice[n];
+        if (v->phase == PH_OFF) continue;
+        const uint32_t first = v->current_address >> 1, repeat = v->regs[VR_REPEAT] >> 1;
+        if (first < 0x1000 / 16 || first + HAZARD_SPAN > end || repeat < 0x1000 / 16 || repeat + HAZARD_SPAN > end)
+            return false;
+    }
+    return true;
+}
+
+static bool block_ram_safe(unsigned len)
+{
+    if (clear_of_writes()) return true;
+    static const uint8_t wr[8] = { RV_IIR_DEST_A, RV_IIR_DEST_A + 1, RV_IIR_DEST_B,
+                                   RV_IIR_DEST_B + 1, RV_MIX_DEST_A, RV_MIX_DEST_A + 1,
+                                   RV_MIX_DEST_B, RV_MIX_DEST_B + 1 };
+    unsigned count = 0;
+    if (spucnt & 0x80) {
+        uint32_t cur = rev_cur;
+        unsigned pos = rev_pos;
+        for (unsigned i = 0; i < len; i++, pos = (pos + 1) & 0x3F) {
+            if (!(pos & 1)) continue;
+            for (unsigned k = 0; k < 8; k++) {
+                uint32_t b = reverb_memory_address(cur, (uint32_t)rev[wr[k]] << 2) >> 4;
+                wrote_list[count++] = (uint16_t)b;
+                wrote_block[b >> 3] |= (uint8_t)(1u << (b & 7));
+            }
+            cur = (cur + 1) & 0x3FFFF;
+            if (cur == 0) cur = rev_base;
+        }
+    }
+    /* Capture: four buffers, each written at the sample's capture position. */
+    for (unsigned i = 0; i < len; i++) {
+        uint32_t pos = (capture_position + 2u * i) % 0x400;
+        for (uint32_t k = 0; k < 4; k++) {
+            uint32_t b = (k * 0x400 + pos) >> 4;
+            wrote_list[count++] = (uint16_t)b;
+            wrote_block[b >> 3] |= (uint8_t)(1u << (b & 7));
+        }
+    }
+
+    bool safe = true;
+    for (unsigned n = 0; n < SPU_VOICES && safe; n++) {
+        const Voice *v = &voice[n];
+        if (v->phase == PH_OFF) continue;
+        const uint32_t first = v->current_address >> 1;
+        const uint32_t repeat = (v->regs[VR_REPEAT] & ~1u) >> 1;
+        if (hazard_window(first)) { safe = false; break; }
+        bool jump = (v->block_flags & 0x01) != 0;
+        for (unsigned k = 0; k < HAZARD_SPAN && !jump; k++)
+            jump = (ram[((first + k) & 0x7FFF) * 16 + 1] & 0x01) != 0;
+        if (jump && hazard_window(repeat)) safe = false;
+    }
+
+    for (unsigned k = 0; k < count; k++)
+        wrote_block[wrote_list[k] >> 3] &= (uint8_t)~(1u << (wrote_list[k] & 7));
+    return safe;
 }
 
 /* Key off/on latches after mixing each even sample tick. */
@@ -694,6 +974,21 @@ static void apply_keys(void)
     }
 }
 
+/* The block path: every voice over the block, then the tail per sample. */
+static void mix_block(const int16_t *cd, unsigned len, int16_t (*frames)[2])
+{
+    memset(blk_sum, 0, sizeof blk_sum);
+    for (unsigned i = 0; i < len; i++) {
+        blk_noise[i] = noise_level;
+        update_noise();
+    }
+    for (unsigned n = 0; n < SPU_VOICES; n++) voice_block(n, len);
+    for (unsigned i = 0; i < len; i++) {
+        mix_tail(frames[i], blk_sum[0][i], blk_sum[1][i], blk_sum[2][i], blk_sum[3][i],
+                 cd ? cd[i * 2] : 0, cd ? cd[i * 2 + 1] : 0, blk_vol[1][i], blk_vol[3][i]);
+    }
+}
+
 /* ---- the ring ----------------------------------------------------------- */
 
 void spu_set_cd_muted(bool muted)
@@ -706,19 +1001,43 @@ void spu_run(unsigned frames)
     spu_run_cd(NULL, frames);
 }
 
+/* Mixed frames always reach the ring, drained or not: the guest reads back ENDX
+ * and the sweeping volumes. A full ring drops its oldest frame. */
+static void ring_push(const int16_t *frame)
+{
+    size_t next = (ring_head + 1) % RING_FRAMES;
+    ring[ring_head * 2] = frame[0];
+    ring[ring_head * 2 + 1] = frame[1];
+    if (next == ring_tail)
+        ring_tail = (ring_tail + 1) % RING_FRAMES;
+    ring_head = next;
+}
+
 void spu_run_cd(const int16_t *cd, unsigned frames)
 {
-    for (unsigned i = 0; i < frames; i++) {
-        /* Always mixed, drained or not: the guest reads back ENDX and the
-         * sweeping volumes.  A full ring drops its oldest frame. */
-        size_t next = (ring_head + 1) % RING_FRAMES;
-        mix_frame(&ring[ring_head * 2], cd ? cd[i*2] : 0, cd ? cd[i*2+1] : 0);
-        if (next == ring_tail)
-            ring_tail = (ring_tail + 1) % RING_FRAMES;
-        ring_head = next;
-        /* The key registers latch every two samples, independent of how
-         * audio catch-up partitions calls to spu_run(). */
-        if (!(capture_position & 2u) && (kon || koff)) apply_keys();
+    int16_t block[SPU_BLOCK][2];
+    for (unsigned i = 0; i < frames;) {
+        unsigned len = frames - i < SPU_BLOCK ? frames - i : SPU_BLOCK;
+        const int16_t *in = cd ? cd + (size_t)i * 2 : NULL;
+        /* A key write pending, or the IRQ flag, keeps the per-sample path. */
+        if (!(spucnt & 0x40) && !kon && !koff && block_ram_safe(len)) {
+            SPU_COUNT(0, len);
+            mix_block(in, len, block);
+            for (unsigned k = 0; k < len; k++) ring_push(block[k]);
+            i += len;
+            continue;
+        }
+        len = (spucnt & 0x40) || kon || koff ? 1 : len;
+        SPU_COUNT(1, len);
+        for (unsigned k = 0; k < len; k++) {
+            int16_t frame[2];
+            mix_frame(frame, in ? in[k * 2] : 0, in ? in[k * 2 + 1] : 0);
+            ring_push(frame);
+            /* The key registers latch every two samples, independent of how
+             * audio catch-up partitions calls to spu_run(). */
+            if (!(capture_position & 2u) && (kon || koff)) apply_keys();
+        }
+        i += len;
     }
 }
 

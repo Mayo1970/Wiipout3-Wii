@@ -1,27 +1,40 @@
-/* GX output for the Wii window: each field's picture is an RGB565 texture, fitted
- * to the VI mode and console aspect, copied into the XFBs that the VI shows in turn. */
+/* GX output for the Wii window: each field's picture is a texture, fitted to the VI mode and console
+ * aspect, copied into one of three XFBs. The VI interrupt shows them in turn, so nobody waits for GX. */
 #include "video.h"
 #ifdef WIIPOUT3_GX
+#include "../../include/wipe/gpu.h"
 #include "gpu_gx.h"
 #endif
+#include "mem2.h"
 #include "profile.h"
 
 #include <gccore.h>
 #include <malloc.h>
+#include <ogc/machine/processor.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
-enum { FIFO_BYTES = 256 << 10, TEX_MAX_W = 1024, TEX_MAX_H = 512 };
+enum { FIFO_BYTES = 256 << 10, TEX_MAX_W = 1024, TEX_MAX_H = 512, XFBS = 3 };
 
 static GXRModeObj *mode;
-static void *xfb[2];
-static int back;
-static void *on_screen;
+static void *xfb[XFBS];
+/* Frame n is in xfb[n % XFBS]; the console's frame 0 counts as shown. finished follows GX's draw tokens. */
+static volatile uint32_t submitted, shown;
+static volatile uint16_t finished;
+static volatile bool steady;
+static volatile uint32_t missed;
 static void *fifo;
-static uint16_t *texels;
-static uint32_t pic_w, pic_h, tex_w, tex_h;
-static bool have_picture;
+/* Two copies: GX can still read the last picture while the CPU writes the next one. */
+static uint16_t *texels[2];
+static int texel_copy;
+
+typedef struct {
+    void *data;
+    uint32_t format, tex_w, tex_h;
+    float x, y, w, h;
+} Picture;
+static Picture picture;
 static bool widescreen;
 
 static void window_state(void);
@@ -50,11 +63,10 @@ void video_init(void)
     mode = VIDEO_GetPreferredMode(NULL);
     widescreen = CONF_GetAspectRatio() == CONF_ASPECT_16_9;
     // The XFB must be uncached-addressable, hence K0 to K1.
-    xfb[0] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
-    xfb[1] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
-    on_screen = xfb[0];
-    clear_xfb(xfb[1]);
-    clear_xfb(xfb[0]);
+    for (int i = XFBS - 1; i >= 0; i--) {
+        xfb[i] = MEM_K0_TO_K1(SYS_AllocateFramebuffer(mode));
+        clear_xfb(xfb[i]);
+    }
     VIDEO_Configure(mode);
     VIDEO_SetNextFramebuffer(xfb[0]);
     VIDEO_SetBlack(false);
@@ -65,11 +77,29 @@ void video_init(void)
     report_mode();
 }
 
+static void drawn(u16 token)
+{
+    finished = token;
+}
+
+/* Before the VI takes its registers, so a finished frame is on screen from this very field. */
+static void retrace(u32 count)
+{
+    (void)count;
+    if (shown != submitted && (int16_t)(finished - (uint16_t)(shown + 1)) >= 0) {
+        shown++;
+        VIDEO_SetNextFramebuffer(xfb[shown % XFBS]);
+        VIDEO_Flush();
+    } else if (steady) {
+        missed++;
+    }
+}
+
 bool video_start_gx(void)
 {
     fifo = memalign(32, FIFO_BYTES);
-    texels = memalign(32, TEX_MAX_W * TEX_MAX_H * 2);
-    if (!fifo || !texels) return false;
+    for (int i = 0; i < 2; i++) texels[i] = mem2_malloc(TEX_MAX_W * TEX_MAX_H * 2);
+    if (!fifo || !texels[0] || !texels[1]) return false;
     memset(fifo, 0, FIFO_BYTES);
     GX_Init(fifo, FIFO_BYTES);
     const uint32_t w = mode->fbWidth, h = mode->efbHeight;
@@ -81,8 +111,10 @@ bool video_start_gx(void)
     GX_SetCopyClear((GXColor){0, 0, 0, 255}, GX_MAX_Z24);
     window_state();
     // Clears the EFB, so the first field has no stale pixels to copy.
-    GX_CopyDisp(xfb[0], GX_TRUE);
+    GX_CopyDisp(xfb[1], GX_TRUE);
     GX_DrawDone();
+    GX_SetDrawSyncCallback(drawn);
+    VIDEO_SetPreRetraceCallback(retrace);
     return true;
 }
 
@@ -120,13 +152,36 @@ static void window_state(void)
     GX_LoadProjectionMtx(projection, GX_ORTHOGRAPHIC);
 }
 
-/* RGB24 rows to 4x4 RGB565 tiles, the layout GX reads; padding texels stay black. */
-static void convert_picture(const uint8_t *rgb)
+#ifdef WIIPOUT3_GX
+/* A picture that GX did not draw (movies, loading screens), from G's VRAM to 4x4 tiles. */
+static void convert_vram(uint16_t *out, const uint16_t *vram, uint32_t left, uint32_t top, bool rgb24)
 {
-    const ProfileSlot slot = profile_enter(PROFILE_PICTURE);
-    uint16_t *out = texels;
-    for (uint32_t ty = 0; ty < tex_h; ty += 4) {
-        for (uint32_t tx = 0; tx < tex_w; tx += 4) {
+    for (uint32_t ty = 0; ty < picture.tex_h; ty += 4)
+        for (uint32_t tx = 0; tx < picture.tex_w; tx += 4)
+            for (uint32_t y = ty; y < ty + 4; y++) {
+                const uint16_t *row = vram + ((top + y) & (VRAM_H - 1)) * VRAM_W;
+                for (uint32_t x = tx; x < tx + 4; x++) {
+                    if (x >= picture.w || y >= picture.h) {
+                        *out++ = rgb24 ? 0 : 0x8000;
+                    } else if (rgb24) {
+                        // The triples are PS1 little-endian bytes across host-order halfwords.
+                        const uint32_t at = x * 3, i = left + at / 2;
+                        const unsigned a = row[i & (VRAM_W - 1)], b = row[(i + 1) & (VRAM_W - 1)];
+                        const uint32_t rgb = at & 1 ? a >> 8 | b << 8 : a | (b & 255) << 16;
+                        *out++ = (uint16_t)((rgb & 0xF8) << 8 | (rgb >> 5 & 0x7E0) | (rgb >> 19 & 31));
+                    } else {
+                        const unsigned p = row[(left + x) & (VRAM_W - 1)];
+                        *out++ = (uint16_t)(0x8000 | (p & 31) << 10 | (p & 0x3E0) | ((p >> 10) & 31));
+                    }
+                }
+            }
+}
+#else
+/* RGB24 rows to 4x4 RGB565 tiles, the layout GX reads; padding texels stay black. */
+static void convert_picture(uint16_t *out, const uint8_t *rgb, uint32_t pic_w, uint32_t pic_h)
+{
+    for (uint32_t ty = 0; ty < picture.tex_h; ty += 4) {
+        for (uint32_t tx = 0; tx < picture.tex_w; tx += 4) {
             for (uint32_t y = 0; y < 4; y++) {
                 for (uint32_t x = 0; x < 4; x++) {
                     const uint32_t px = tx + x, py = ty + y;
@@ -140,9 +195,22 @@ static void convert_picture(const uint8_t *rgb)
             }
         }
     }
-    DCFlushRange(texels, tex_w * tex_h * 2);
+}
+#endif
+
+/* The next texel buffer, as the source of a new CPU-written picture. GX is done with it: it last
+ * served a frame before the newest one, and video_present waits until those are on screen. */
+static uint16_t *next_texels(uint32_t w, uint32_t h, uint32_t format)
+{
+    texel_copy ^= 1;
+    picture = (Picture){texels[texel_copy], format, (w + 3) & ~3u, (h + 3) & ~3u, 0, 0, w, h};
+    return texels[texel_copy];
+}
+
+static void flush_texels(void)
+{
+    DCFlushRange(picture.data, picture.tex_w * picture.tex_h * 2);
     GX_InvalidateTexAll();
-    profile_enter(slot);
 }
 
 #ifdef WIIPOUT3_GX
@@ -168,7 +236,7 @@ static void clear_efb(void)
 static void draw_picture(void)
 {
     GXTexObj texture;
-    GX_InitTexObj(&texture, texels, tex_w, tex_h, GX_TF_RGB565, GX_CLAMP, GX_CLAMP, GX_FALSE);
+    GX_InitTexObj(&texture, picture.data, picture.tex_w, picture.tex_h, picture.format, GX_CLAMP, GX_CLAMP, GX_FALSE);
     GX_InitTexObjLOD(&texture, GX_NEAR, GX_NEAR, 0, 0, 0, GX_FALSE, GX_FALSE, GX_ANISO_1);
     GX_LoadTexObj(&texture, GX_TEXMAP0);
     const float w = mode->fbWidth, h = mode->efbHeight;
@@ -176,20 +244,21 @@ static void draw_picture(void)
     const float pw = widescreen ? w * 3 / 4 : w;
     // The PS1 shows a picture's field lines 1:1, so a 256-line PAL picture fills 256 of 288 lines
     // and keeps the retail border; 480-line modes cannot, and show it full height.
-    const uint32_t field_lines = pic_h > 288 ? pic_h / 2 : pic_h;
+    const float field_lines = picture.h > 288 ? picture.h / 2 : picture.h;
     const float fill = 2.0f * field_lines / mode->viHeight;
     const float ph = fill < 1 ? h * fill : h;
     const float x0 = (w - pw) / 2, y0 = (h - ph) / 2, x1 = x0 + pw, y1 = y0 + ph;
-    const float s = (float)pic_w / tex_w, t = (float)pic_h / tex_h;
+    const float s0 = picture.x / picture.tex_w, s1 = (picture.x + picture.w) / picture.tex_w;
+    const float t0 = picture.y / picture.tex_h, t1 = (picture.y + picture.h) / picture.tex_h;
     GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
     GX_Position2f32(x0, y0);
-    GX_TexCoord2f32(0, 0);
+    GX_TexCoord2f32(s0, t0);
     GX_Position2f32(x1, y0);
-    GX_TexCoord2f32(s, 0);
+    GX_TexCoord2f32(s1, t0);
     GX_Position2f32(x1, y1);
-    GX_TexCoord2f32(s, t);
+    GX_TexCoord2f32(s1, t1);
     GX_Position2f32(x0, y1);
-    GX_TexCoord2f32(0, t);
+    GX_TexCoord2f32(s0, t1);
     GX_End();
 }
 
@@ -199,46 +268,102 @@ bool video_is_60hz(void)
     return standard != VI_PAL && standard != VI_DEBUG_PAL;
 }
 
-bool video_flip_pending(void)
+uint32_t video_queued(void)
 {
-    return VIDEO_GetCurrentFramebuffer() != VIDEO_GetNextFramebuffer();
+    return submitted - shown;
 }
 
-void video_present(const LinkFrame *frame, const uint8_t *rgb)
+void video_steady(bool on)
 {
-    if (rgb && frame->width && frame->height) {
-        pic_w = frame->width;
-        pic_h = frame->height;
-        tex_w = (pic_w + 3) & ~3u;
-        tex_h = (pic_h + 3) & ~3u;
-        convert_picture(rgb);
-        have_picture = true;
-    }
+    missed = 0;
+    steady = on;
+}
+
+uint32_t video_missed(void)
+{
+    u32 level;
+    _CPU_ISR_Disable(level);
+    const uint32_t count = missed;
+    missed = 0;
+    _CPU_ISR_Restore(level);
+    return count;
+}
+
+/* Draws the picture into the next XFB and leaves the rest to GX and the retrace interrupt. */
+static void submit(void)
+{
 #ifdef WIIPOUT3_GX
-    // G drew on its own thread. Its watermark suspend must end (FIFO empty) before this thread takes GX,
-    // or the resume goes to this thread and G, if suspended while it waits for the next ask, never runs.
-    const ProfileSlot wait_slot = profile_enter(PROFILE_GX_WAIT);
-    GX_DrawDone();
-    profile_enter(wait_slot);
-    GX_SetCurrentGXThread();
     gpu_gx_yield();
     window_state();
     clear_efb();
 #else
     window_state();
 #endif
-    if (have_picture) draw_picture();
-    GX_CopyDisp(xfb[back], GX_TRUE);
-    const ProfileSlot done_slot = profile_enter(PROFILE_GX_WAIT);
-    GX_DrawDone();
-    profile_enter(done_slot);
-    VIDEO_SetNextFramebuffer(xfb[back]);
-    VIDEO_Flush();
-    on_screen = xfb[back];
-    back ^= 1;
+    if (picture.data) draw_picture();
+    GX_CopyDisp(xfb[(submitted + 1) % XFBS], GX_TRUE);
+    GX_SetDrawSync((u16)(submitted + 1));
+    GX_Flush();
+    submitted++;
 }
+
+static void wait_for_xfb(void)
+{
+    const ProfileSlot slot = profile_enter(PROFILE_IDLE);
+    while (video_queued() >= XFBS - 1) VIDEO_WaitVSync();
+    profile_enter(slot);
+}
+
+#ifdef WIIPOUT3_GX
+/* Halfwords only, so two of them compare with memcmp. */
+typedef struct {
+    int16_t x, y, w, h, rgb24;
+} Rect16;
+
+void video_present(const LinkFrame *frame, int x, int y)
+{
+    static uint32_t version;
+    static Rect16 last;
+    wait_for_xfb();
+    gpu_gx_take();
+    const Rect16 rect = {(int16_t)x, (int16_t)y, (int16_t)frame->width, (int16_t)frame->height, frame->rgb24 != 0};
+    GxPicture drawn_page;
+    if (!rect.w || !rect.h) {
+        // Nothing to show yet: the last picture stays.
+    } else if (!rect.rgb24 && gpu_gx_picture(x, y, rect.w, rect.h, &drawn_page)) {
+        picture = (Picture){drawn_page.data, GX_TF_RGB5A3, drawn_page.tex_w, drawn_page.tex_h,
+                            drawn_page.x, drawn_page.y, rect.w, rect.h};
+        last = (Rect16){0};
+    } else {
+        const int span = rect.rgb24 ? (rect.w * 3 + 1) / 2 : rect.w;
+        const uint32_t now = gpu_gx_version(x, y, span, rect.h);
+        if (now != version || memcmp(&rect, &last, sizeof rect)) {
+            const ProfileSlot slot = profile_enter(PROFILE_PICTURE);
+            uint16_t *out = next_texels(rect.w, rect.h, rect.rgb24 ? GX_TF_RGB565 : GX_TF_RGB5A3);
+            convert_vram(out, gpu_gx_pixels(x, y, span, rect.h), (uint32_t)x, (uint32_t)y, rect.rgb24);
+            flush_texels();
+            profile_enter(slot);
+            version = now;
+            last = rect;
+        }
+    }
+    submit();
+}
+#else
+void video_present(const LinkFrame *frame, const uint8_t *rgb)
+{
+    wait_for_xfb();
+    if (rgb && frame->width && frame->height) {
+        const ProfileSlot slot = profile_enter(PROFILE_PICTURE);
+        convert_picture(next_texels(frame->width, frame->height, GX_TF_RGB565), rgb, frame->width, frame->height);
+        flush_texels();
+        profile_enter(slot);
+    }
+    submit();
+}
+#endif
 
 void video_show_error_console(void)
 {
-    clear_xfb(on_screen);
+    while (video_queued()) VIDEO_WaitVSync();
+    clear_xfb(xfb[shown % XFBS]);
 }

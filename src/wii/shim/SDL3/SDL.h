@@ -27,6 +27,10 @@
 #define SDL_round(x) round(x)
 #define SDL_roundf(x) roundf(x)
 #define SDL_pow(x, y) pow((x), (y))
+#define SDL_sinf(x) sinf(x)
+#define SDL_cosf(x) cosf(x)
+#define SDL_atan2f(y, x) atan2f((y), (x))
+#define SDL_PI_F 3.141592653589793238462643383279502884F
 #define SDL_malloc malloc
 #define SDL_calloc calloc
 #define SDL_realloc realloc
