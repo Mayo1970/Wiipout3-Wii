@@ -36,6 +36,9 @@ typedef struct {
 void gpu_gx_vram(int context, uint16_t *vram);
 void gpu_gx_select(int context);
 void gpu_gx_colour(int mode);
+/* The page that is drawn for the window. Two views inside it then stay in the EFB together,
+ * so gpu_gx_picture has the whole page. */
+void gpu_gx_page(int context, int x, int y, int w, int h);
 
 /* False when GX cannot draw the primitive: gpu.c rasterises it between gpu_gx_soft_begin and _end. */
 bool gpu_gx_poly(const GxVertex *v, int count, const GxStyle *s, const GxArea *a);

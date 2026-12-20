@@ -1,4 +1,4 @@
-# Frame time (WP3-29, WP3-30, WP3-31)
+# Frame time (WP3-29, WP3-30, WP3-31, WP3-33)
 
 `make wii WII_PROFILE=1` builds a DOL in `build/wii-profile` that logs the time of each subsystem for every race picture. `sh tools/profile.sh [TRACK...]` builds it, plays one autopilot race per track in headless Dolphin and prints the tables. It needs the data from `sh tools/data_tool.sh`, and Python on the PC. The logs and recordings go to `build/profile`, or `build/profile-60` at 60 Hz.
 
@@ -6,6 +6,7 @@
 |---|---|
 | `PROFILE_SPEED` | `vector`, `venom`, `rapier` or `phantom` (default). |
 | `PROFILE_VIDEO` | `pal` (576i 50 Hz, default) or `eurgb60` (480i 60 Hz). |
+| `PROFILE_SPLIT` | `horizontal` or `vertical` profiles a two-player race with 4 ships. The output folder gets that suffix. |
 | `PROFILE_JOBS` | Races at the same time. The default is 4. |
 | `TIMEOUT` | The limit per race in seconds. The default is 1500. |
 | `SMOKE_ASSETS`, `DOLPHIN_IMAGE` | As in [SMOKE.md](SMOKE.md). |
@@ -110,6 +111,29 @@ A scripted live session in Dolphin, with 20 ms added to each SD access, gave the
 | Logo and intro movies | 1 to 5 accesses in some fields, because the movie is read from the card as it plays |
 | The Load Ghost list, and the start of a ghost | 5 accesses each with one ghost. More ghosts need more. |
 
+## Two players (WP3-33)
+
+A two-player race has 4 ships, and the autopilot drives both players. The four tracks are the heaviest of the single-player table, less Odessa Keys. Every race has 0 missed vsyncs. Times are in ms per picture.
+
+| Track | Mode | Split | Mean | 95% | 99% | Slowest | Pictures over 16.7 ms |
+|---|---|---|---|---|---|---|---|
+| Porto Kora | 60 Hz | Horizontal | 11.3 | 14.6 | 15.8 | 33.6 | 0.2% |
+| Porto Kora | 60 Hz | Vertical | 10.0 | 13.2 | 14.3 | 31.9 | 0.0% |
+| Stanza Inter | 60 Hz | Horizontal | 10.6 | 14.2 | 15.5 | 32.7 | 0.1% |
+| Stanza Inter | 60 Hz | Vertical | 9.4 | 13.1 | 14.3 | 31.4 | 0.0% |
+| Sagarmatha | 60 Hz | Horizontal | 10.2 | 13.5 | 14.7 | 30.3 | 0.0% |
+| Sagarmatha | 60 Hz | Vertical | 9.2 | 12.5 | 13.6 | 28.7 | 0.0% |
+| Gare d'Europa | 60 Hz | Horizontal | 8.7 | 12.1 | 13.6 | 29.0 | 0.0% |
+| Gare d'Europa | 60 Hz | Vertical | 7.9 | 11.2 | 12.6 | 27.8 | 0.0% |
+| Porto Kora | PAL 50 Hz | Horizontal | 12.4 | 14.8 | 16.0 | 34.0 | 0.3% |
+| Porto Kora | PAL 50 Hz | Vertical | 11.1 | 13.4 | 14.4 | 32.3 | 0.0% |
+| Stanza Inter | PAL 50 Hz | Horizontal | 11.6 | 14.5 | 15.6 | 32.7 | 0.2% |
+| Stanza Inter | PAL 50 Hz | Vertical | 10.4 | 13.3 | 14.5 | 31.4 | 0.1% |
+
+- The mean is higher than with one player, because each picture draws two views. The 99% is a little lower, because fewer ships race.
+- The same build gives Sagarmatha 9.0 ms and Gare d'Europa 8.6 ms with one player at 60 Hz, with 0 missed vsyncs.
+- These numbers are from Dolphin. Two players are not measured on hardware.
+
 ## What is left
 
-The slowest picture of a race is now one near its start (26.3 ms on Gare d'Europa). The queue of finished pictures covers it.
+The slowest picture of a race is now one near its start (26.3 ms on Gare d'Europa, 34.0 ms with two players). The queue of finished pictures covers it.

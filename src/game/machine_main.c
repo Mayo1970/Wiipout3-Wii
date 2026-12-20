@@ -163,9 +163,8 @@ static pid_t dev_host;
 /* At the top of a race update, port 0's ship holding nothing and not on
  * autopilot gets pickup 1 (`pickup`: its N); firing it is the game's own
  * work.  On autopilot, `warp` moves it that many sections on. */
-static void dev_autopilot(void)
+static void dev_autopilot_ship(Ship *ship)
 {
-    Ship *ship = &race_ships[race_primary_racer_index];
     const unsigned pickup = dev_bits & DEV_AUTOPILOT ? DEV_PICKUP_AUTOPILOT : DEV_PICKUP(dev_bits);
     if (ship->pickup == 0 && ship->autopilot_time_left == 0) ship->pickup = (uint8_t)pickup;
     const unsigned warp = DEV_WARP(dev_bits);
@@ -181,6 +180,15 @@ static void dev_autopilot(void)
         ship->vel.vx = ship->vel.vy = ship->vel.vz = 0;
         ship->section = to;
     }
+}
+
+static void dev_autopilot(void)
+{
+    dev_autopilot_ship(&race_ships[race_primary_racer_index]);
+#ifdef WIIPOUT3_PROFILE
+    /* A two-player profile needs both ships to race. */
+    if (race_split_screen) dev_autopilot_ship(&race_ships[race_secondary_racer_index]);
+#endif
 }
 
 /* `rescue`: at the top of a race update, port 0's ship under player control

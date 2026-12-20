@@ -1,4 +1,4 @@
-/* GX drawing for the PS1 GPU. The EFB caches one VRAM rectangle ("win", the drawing area). A finished
+/* GX drawing for the PS1 GPU. The EFB caches one VRAM rectangle ("win", the drawing area or page). A finished
  * win goes to a "held" texture copy, which the window shows; RAM VRAM gets those pixels only when read. */
 #include "gpu_gx.h"
 
@@ -61,6 +61,8 @@ typedef struct {
     // A version per 64x256 VRAM block; caches keep the sum over the blocks they were built from.
     uint32_t block_ver[32];
     Rect win;
+    // The display page, when known: split-screen views then share one win.
+    Rect page;
     int efb;
     Held held[HELD_COUNT];
     PageTex pages[3][PAGE_COUNT][2];
@@ -150,6 +152,11 @@ static Rect align4(Rect r, Rect bound)
     const int x0 = r.x & ~3, y0 = r.y & ~3;
     const int x1 = (r.x + r.w + 3) & ~3, y1 = (r.y + r.h + 3) & ~3;
     return cross((Rect){x0, y0, x1 - x0, y1 - y0}, bound);
+}
+
+void gpu_gx_page(int context, int x, int y, int w, int h)
+{
+    contexts[context].page = align4((Rect){x, y, w, h}, (Rect){0, 0, VRAM_W, VRAM_H});
 }
 
 static Rect area_rect(const GxArea *a)
@@ -579,11 +586,16 @@ static void move_win(Rect next)
     scissor = (Rect){-1, -1, 0, 0};
 }
 
+static Rect win_for(Rect area)
+{
+    return contains(cx->page, area) && cx->page.w <= EFB_W && cx->page.h <= EFB_H ? cx->page : area;
+}
+
 /* Makes win hold the area, loading the EFB if it holds something else. */
 static bool use_area(Rect area)
 {
     if (!contains(cx->win, area)) {
-        const Rect next = align4(area, (Rect){0, 0, VRAM_W, VRAM_H});
+        const Rect next = win_for(align4(area, (Rect){0, 0, VRAM_W, VRAM_H}));
         if (next.w > EFB_W || next.h > EFB_H) return false;
         move_win(next);
     }
@@ -987,20 +999,26 @@ bool gpu_gx_fill(int x, int y, int w, int h, int r, int g, int b, const GxArea *
     if (split(x, y, w, h, parts) != 1) return false;
     const Rect area = align4(area_rect(a), (Rect){0, 0, VRAM_W, VRAM_H});
     if (!same(parts[0], area) || area.w > EFB_W || area.h > EFB_H) return false;
-    // The fill replaces every pixel, so what the EFB and the copies have of this area can go.
-    if (same(cx->win, area)) cx->efb = EFB_NONE;
-    else move_win(area);
-    before_write(area);
-    claim();
+    const Rect win = win_for(area);
+    if (same(win, area)) {
+        // The fill replaces every pixel, so what the EFB and the copies have of this area can go.
+        if (same(cx->win, area)) cx->efb = EFB_NONE;
+        else move_win(area);
+        before_write(area);
+        claim();
+    } else if (!use_area(area)) {
+        return false;
+    }
     armed = false;
     set_pipe(TEX_NONE, PASS_OPAQUE, 0, false);
     set_scissor(area);
     const uint32_t rgba = (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | 255;
     GX_Begin(GX_TRIANGLESTRIP, GX_VTXFMT1, 4);
-    vertex(0, 0, rgba, 0, 0);
-    vertex(area.w * 2, 0, rgba, 0, 0);
-    vertex(0, area.h * 2, rgba, 0, 0);
-    vertex(area.w * 2, area.h * 2, rgba, 0, 0);
+    const int x0 = (area.x - cx->win.x) * 2, y0 = (area.y - cx->win.y) * 2, x1 = x0 + area.w * 2, y1 = y0 + area.h * 2;
+    vertex(x0, y0, rgba, 0, 0);
+    vertex(x1, y0, rgba, 0, 0);
+    vertex(x0, y1, rgba, 0, 0);
+    vertex(x1, y1, rgba, 0, 0);
     GX_End();
     pending = true;
     cx->efb = EFB_DIRTY;

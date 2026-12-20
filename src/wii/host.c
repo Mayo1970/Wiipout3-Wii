@@ -262,6 +262,7 @@ static const char *exchange(Session *s)
     if (d) {
         choose_input(s, &ask.pad, &ask.controllers, &ask.dev);
         if (race_demo) ask.settings = s->cursor.settings;
+        ask.original = demo_original(d);
         ask.menu_tap = s->cursor.menu_tap;
         memcpy(ask.text, s->cursor.text, sizeof ask.text);
         if (s->cursor.resume) ask.resume = *s->cursor.resume;
