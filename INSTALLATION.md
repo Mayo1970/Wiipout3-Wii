@@ -24,6 +24,8 @@ The output is in `dist/apps/wiipout3/`.
 
 The game draws with the Wii's GPU (GX). `tools/docker-make.sh wii-dist WII_GX=0` builds the software rasteriser instead. It is slower and stays as a fallback.
 
+The picture has a black border of 7% on each side, because a TV hides the edges. `wii-dist WII_SAFE_AREA=N` changes it to N percent. Make does not track this flag, so delete `build/wii/wii/video.o` first.
+
 ## Install
 
 1. Copy the `apps/wiipout3/` folder to the root of the SD card or USB drive.

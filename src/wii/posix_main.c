@@ -46,9 +46,10 @@ static void report(void *ctx, const char *line)
     fflush(stdout);
 }
 
-static void present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
+static void present(void *ctx, const LinkFrame *frame, const uint8_t *rgb, const LinkMenu *menu)
 {
     (void)ctx;
+    (void)menu;
     const Shot *shot = shots_due(&shots, frame->frame, rgb != NULL);
     if (!shot) return;
     char path[1024];

@@ -75,6 +75,8 @@ if [ "$SHOTS" = 1 ]; then
 	MAKE_VARS=WII_SHOTS=1
 	mkdir -p "$ROOT/$OUT/shots" || fail "cannot create shots directory"
 	rm -f "$ROOT/$OUT/shots"/*.png
+	# The pixel check compares the picture at full size and unfiltered.
+	[ "$SHOT_RAW" = 1 ] && MAKE_VARS="$MAKE_VARS WII_SAFE_AREA=0"
 	printf '%s\n' $SHOT_LIST > "$ROOT/$OUT/shots.txt" || fail "cannot write shots.txt"
 fi
 case $(printenv SMOKE_GX) in

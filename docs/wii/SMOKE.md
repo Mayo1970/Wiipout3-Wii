@@ -12,7 +12,7 @@ The scripts need Docker and run headless. Their output goes to `build/`.
 | `SMOKE_MARKER`, `TIMEOUT` | The log text that ends the run, and the limit in seconds. |
 | `SMOKE_SHOTS=1` | Takes screenshots from Dolphin's frame dumps. |
 | `SMOKE_SHOT_LIST` | `NAME@FRAME` items at G frames. The default is `menu@429 race@1085`. |
-| `SMOKE_SHOT_RAW=1` | Dumps the XFB at its own size, with no aspect scaling. |
+| `SMOKE_SHOT_RAW=1` | Dumps the XFB at its own size, with no aspect scaling. Builds with `WII_SAFE_AREA=0`, so the picture has no border or filter. |
 | `SMOKE_VIDEO` | `ntsc`, `ntsc-p`, `pal` or `eurgb60`. |
 | `SMOKE_ASPECT` | `4:3` or `16:9`. |
 | `SMOKE_GX=0` | Builds the software rasteriser instead of the GX path. |
@@ -99,7 +99,7 @@ Two temporary tests checked the saves. No race, renderer or sound check was run 
 - Since WP3-31 a thread writes the saves. A scripted session in Dolphin changed the music volume, finished a Time Trial and left the game. All files were on the SD image, and a second boot raced against the ghost. With SD writes that fail, the log says `cannot save`, the race goes on and the exit does not hang.
 - A replay (`autoplay.dmo`) gets no card and no settings, because a recording starts from its own state.
 - Live play now uses Ship3out's Options pages. G cannot draw the retail Audio Setup page and stopped there. The rows that do nothing on the Wii are hidden.
-- The setup pages in the pause menu show no rows. G sends those rows as `LinkMenu` glyphs, and `src/wii/host.c` discards them. Found in WP3-30, not fixed.
+- G sends the rows of the setup pages in the pause menu as `LinkMenu` glyphs. `src/wii/menu_text.c` draws them since WP3-26; before that they were invisible.
 - USB is not tested, because the smoke has only an SD card. Nothing is tested on hardware.
 
 ## Mesa version

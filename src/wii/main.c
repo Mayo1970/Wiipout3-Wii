@@ -198,8 +198,9 @@ static const bool in_between = false;
 #else
 static const bool in_between = true;
 #endif
-/* The last reply, while the race is drawn from its scenes. */
+/* The last reply and its menu rows, while the race is drawn from its scenes. */
 static const LinkFrame *scene_frame;
+static const LinkMenu *scene_menu;
 static bool steady;
 static uint32_t pictures;
 static uint64_t display_ns;
@@ -221,7 +222,7 @@ static void draw_scene(uint64_t at_ns)
     const ProfileSlot slot = profile_enter(PROFILE_VIEW);
     if (!scene_view_draw(at_ns, (int)scene_frame->width, (int)scene_frame->height, &x, &y)) abort();
     profile_enter(PROFILE_PRESENT);
-    video_present(scene_frame, x, y);
+    video_present(scene_frame, x, y, scene_menu);
     gpu_gx_select(GPU_GX_GAME);
     profile_enter(slot);
 }
@@ -343,7 +344,7 @@ static bool shot_is_near(uint32_t frame)
 static bool shot_is_near(uint32_t frame) { (void)frame; return true; }
 #endif
 
-static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
+static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb, const LinkMenu *menu)
 {
     (void)ctx;
     last_frame = frame;
@@ -351,13 +352,14 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
     (void)rgb;
     const bool race = frame->phase == PHASE_RACE && frame->scene_bytes && scene_view_ready();
     scene_frame = race ? frame : NULL;
+    scene_menu = menu;
     if (race && !in_between) {
         if (shot_is_near(frame->frame)) draw_scene(0);
     } else if (!race) {
         int x, y, w, h;
         gpu_display_rect(&x, &y, &w, &h);
         const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
-        video_present(frame, x, y);
+        video_present(frame, x, y, menu);
         profile_enter(slot);
     }
 #else
@@ -367,7 +369,7 @@ static void host_present(void *ctx, const LinkFrame *frame, const uint8_t *rgb)
     if (video_queued() > 1) return;
 #endif
     const ProfileSlot slot = profile_enter(PROFILE_PRESENT);
-    video_present(frame, rgb);
+    video_present(frame, rgb, menu);
     profile_enter(slot);
 #endif
 #ifdef WIIPOUT3_SHOTS

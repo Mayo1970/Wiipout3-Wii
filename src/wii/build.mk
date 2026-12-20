@@ -22,6 +22,10 @@ endif
 ifeq ($(WII_INPUT_LOG),1)
 WII_CC += -DWIIPOUT3_INPUT_LOG
 endif
+# WII_SAFE_AREA=N sets the black border on each side to N percent.
+ifneq ($(WII_SAFE_AREA),)
+WII_CC += -DWII_SAFE_AREA=$(WII_SAFE_AREA)
+endif
 # WII_PROFILE=1 logs per-field subsystem times; --wrap times the SD card apart from the worker's decoding.
 ifeq ($(WII_PROFILE),1)
 WII_CC += -DWIIPOUT3_PROFILE -Wl,--wrap=fread,--wrap=__io_wiisd
@@ -51,7 +55,10 @@ $(BUILD)/wii/main.o: src/wii/main.c src/wii/host.h src/wii/input.h src/wii/mem_r
 $(BUILD)/wii/input.o: src/wii/input.c src/wii/input.h include/wipe/link.h include/wipe/pad.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h src/wii/mem2.h src/wii/profile.h include/wipe/gpu.h include/wipe/link.h | $(BUILD)/wii
+$(BUILD)/wii/video.o: src/wii/video.c src/wii/video.h src/wii/gpu_gx.h src/wii/mem2.h src/wii/menu_text.h src/wii/profile.h include/wipe/gpu.h include/wipe/link.h | $(BUILD)/wii
+	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/wii/menu_text.o: src/wii/menu_text.c src/wii/menu_text.h src/wii/mem2.h include/wipe/link.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/wii/gpu_gx.o: src/wii/gpu_gx.c src/wii/gpu_gx.h src/wii/profile.h include/wipe/gpu.h | $(BUILD)/wii
@@ -86,7 +93,7 @@ $(BUILD)/scene/scene.o: CFLAGS += -Wno-scalar-storage-order
 $(BUILD)/wii/scene_view.o: src/wii/scene_view.c src/wii/scene_view.h src/wii/gpu_gx.h src/scene/scene.h src/classic/classic_present.h | $(BUILD)/wii
 	$(CC) $(WARN) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/file_writer.o $(BUILD)/wii/video.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/wii/handoff.o $(BUILD)/wii/mem2.o $(WII_SCENE_OBJS) \
+WII_WINDOW_OBJS := $(BUILD)/wii/main.o $(BUILD)/wii/host.o $(BUILD)/wii/movie_sound.o $(BUILD)/wii/input.o $(BUILD)/wii/shots.o $(BUILD)/wii/mem_report.o $(BUILD)/wii/saves.o $(BUILD)/wii/file_writer.o $(BUILD)/wii/video.o $(BUILD)/wii/menu_text.o $(BUILD)/wii/gpu_gx.o $(BUILD)/wii/audio_out.o $(BUILD)/wii/profile.o $(BUILD)/wii/handoff.o $(BUILD)/wii/mem2.o $(WII_SCENE_OBJS) \
     $(BUILD)/spu.o $(BUILD)/log.o $(BUILD)/semantic_registry.o $(BUILD)/demo.o
 
 $(BUILD)/wiipout3.elf: $(WII_WINDOW_OBJS) $(WINDOW_G_OBJS) $(GAME_MAIN_LIBS) src/wii/build.mk src/wii/wiipout3.ld

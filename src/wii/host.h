@@ -29,8 +29,9 @@ typedef struct {
     void (*report)(void *ctx, const char *line);
     /* Optional. Phase NULL samples once per frame; a named phase marks a point in the run. */
     void (*memory)(void *ctx, const char *phase);
-    /* Optional. Shows each field; rgb is NULL unless the field carries a picture. */
-    void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb);
+    /* Optional. Shows each field; rgb is NULL unless the field carries a picture. frame and menu stay
+     * valid until the next field; menu holds frame->menu_glyphs rows to draw over the picture. */
+    void (*present)(void *ctx, const LinkFrame *frame, const uint8_t *rgb, const LinkMenu *menu);
     /* G's picture stays in its VRAM for present to find, so it never crosses the link. */
     bool picture_in_place;
     /* Optional. Each race field's scene section (wipe/scene.h), valid during the call. Returns NULL or an error. */
