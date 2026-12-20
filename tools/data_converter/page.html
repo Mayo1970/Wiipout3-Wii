@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiipout3 data converter</title>
+<style>
+	:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+	body { margin: 0; background: #111; color: #ddd; }
+	main { max-width: 760px; margin: 0 auto; padding: 24px; }
+	h1 { font-size: 22px; margin: 0 0 4px; }
+	h2 { font-size: 16px; margin: 0 0 4px; }
+	p, li { line-height: 1.45; }
+	.muted { color: #999; font-size: 14px; }
+	fieldset { border: 1px solid #333; border-radius: 6px; margin: 16px 0; padding: 12px 16px; }
+	legend { padding: 0 6px; font-weight: 600; }
+	input[type=file] { display: block; margin: 8px 0; max-width: 100%; }
+	button, .download { font: inherit; padding: 8px 18px; border-radius: 4px; border: 0; background: #e8b100; color: #111; font-weight: 600; cursor: pointer; }
+	button:disabled { background: #555; color: #999; cursor: default; }
+	.download { display: inline-block; text-decoration: none; }
+	.download:not([href]) { background: #555; color: #999; cursor: default; }
+	progress { width: 100%; height: 14px; margin-top: 12px; }
+	#log { background: #000; border: 1px solid #333; border-radius: 4px; padding: 10px; height: 200px; overflow: auto; font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; margin-top: 12px; }
+	.err { color: #ff6b6b; } .ok { color: #7bd88f; }
+	.choice { border: 1px solid #333; border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+	.choice.best { border-color: #e8b100; }
+	.tag { background: #e8b100; color: #111; border-radius: 4px; font-size: 12px; padding: 2px 6px; margin-left: 6px; }
+	pre { background: #000; border: 1px solid #333; border-radius: 4px; padding: 10px; overflow: auto; font-size: 13px; }
+	#check { font-weight: 600; }
+	#licences pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+	<h1>Wiipout3 data converter</h1>
+	<p class="muted">Makes the Wiipout3 game data from your own WipEout 3: Special Edition disc image. Everything runs in this browser tab. No file leaves your computer.</p>
+
+	<fieldset>
+		<legend>1. Select the disc image</legend>
+		<p class="muted">You need the European (PAL) release, <code>SCES-02845</code>. Select the <code>.cue</code> file together with all of its <code>.bin</code> files. If you have a <code>.chd</code> file, change it to <code>.cue</code> and <code>.bin</code> first with <code>chdman extractcd</code>.</p>
+		<input type="file" id="disc" multiple accept=".cue,.bin" aria-label="Disc image files">
+	</fieldset>
+
+	<fieldset>
+		<legend>2. Convert</legend>
+		<button id="go">Convert</button>
+		<p class="muted">This can take some minutes. Most of the time goes to the music.</p>
+		<progress id="bar" value="0" max="1" aria-label="Conversion progress"></progress>
+		<div id="log" role="log"></div>
+	</fieldset>
+
+	<fieldset>
+		<legend>3. Download one of these</legend>
+		<div id="check" role="status"></div>
+		<div class="choice best">
+			<h2>One .evil file <span class="tag">Recommended</span></h2>
+			<p>All the game data is in one file. There is only one file to copy, and the game can find an incomplete copy at the start.</p>
+			<a class="download" id="evil" download="wiipout3.evil">Download wiipout3.evil</a>
+			<p class="muted">Put <code>wiipout3.evil</code> in the same folder as <code>boot.dol</code>. Keep this file name.</p>
+		</div>
+		<div class="choice">
+			<h2>A ZIP file with the assets folder</h2>
+			<p>The same game data as separate files.</p>
+			<a class="download" id="zip" download="wiipout3-assets.zip">Download wiipout3-assets.zip</a>
+			<p class="muted">Unzip it. Put the <code>assets</code> folder in the same folder as <code>boot.dol</code>.</p>
+		</div>
+	</fieldset>
+
+	<fieldset>
+		<legend>4. Copy it to the SD card or USB drive</legend>
+		<p>You need only one of the two, next to <code>boot.dol</code>:</p>
+<pre>apps/wiipout3/
+  boot.dol
+  wiipout3.evil    (recommended)
+  assets/          (only if you do not use the .evil file)</pre>
+		<p class="muted">If both are there, the game uses the <code>.evil</code> file. It uses the <code>assets</code> folder only when it finds no usable <code>.evil</code> file.</p>
+	</fieldset>
+
+	<details id="licences">
+		<summary class="muted">Licences</summary>
+		<p class="muted">Wiipout3 is a port of <a href="https://codeberg.org/hueponik/ship3out">Ship3out</a>. This page uses its disc reader, and <a href="https://github.com/mmig/libflac.js">libflac.js</a> for the music.</p>
+		<pre id="licence-text"></pre>
+	</details>
+</main>
+
+<script>
+"use strict";
+const workerSource = /*WORKER*/"";
+const licences = /*LICENCES*/"";
+const $ = (id) => document.getElementById(id);
+$("licence-text").textContent = licences;
+
+function log(message, cls) {
+	const line = document.createElement("div");
+	if (cls) line.className = cls;
+	line.textContent = message;
+	$("log").appendChild(line);
+	$("log").scrollTop = $("log").scrollHeight;
+}
+
+function showCheck(ok) {
+	$("check").className = ok ? "ok" : "err";
+	$("check").textContent = ok ? "CHECKSUM OK" : "CHECKSUM FAIL. Please check your copy";
+}
+
+function offer(id, blob) {
+	const link = $(id);
+	link.href = URL.createObjectURL(blob);
+	link.textContent = `Download ${link.download} (${(blob.size / 1048576).toFixed(0)} MB)`;
+}
+
+function withdraw(id) {
+	const link = $(id);
+	if (link.href) URL.revokeObjectURL(link.href);
+	link.removeAttribute("href");
+	link.textContent = `Download ${link.download}`;
+}
+
+let worker;
+$("go").addEventListener("click", () => {
+	$("log").textContent = "";
+	$("check").textContent = "";
+	$("bar").value = 0;
+	withdraw("evil");
+	withdraw("zip");
+	worker?.terminate();
+	const files = [...$("disc").files];
+	if (!files.length) {
+		log("Select the disc image first.", "err");
+		return;
+	}
+
+	$("go").disabled = true;
+	const fail = (message) => {
+		log(message, "err");
+		$("go").disabled = false;
+	};
+	const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+	worker = new Worker(url);
+	worker.onerror = (event) => fail(event.message || "The converter stopped.");
+	worker.onmessage = ({ data }) => {
+		if (data.progress !== undefined) {
+			$("bar").value = data.progress;
+		} else if (data.line) {
+			log(data.line);
+		} else if (data.error) {
+			fail(data.error);
+		} else {
+			$("bar").value = 1;
+			showCheck(data.matches);
+			offer("evil", data.evil);
+			offer("zip", data.zip);
+			log(`Done: ${data.done.files} disc files and ${data.done.tracks} music tracks. Download the .evil file (recommended) or the ZIP file below.`, "ok");
+			$("go").disabled = false;
+		}
+	};
+	worker.postMessage(files);
+});
+</script>
+</body>
+</html>

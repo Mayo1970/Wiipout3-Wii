@@ -32,7 +32,7 @@ Short version:
 
 1. Build with `tools/docker-make.sh wii-dist` (or `tools/docker-make.ps1` on Windows). The build runs in the devkitPPC Docker image.
 2. Copy `dist/apps/wiipout3/` to `apps/wiipout3/` on the SD card or USB drive.
-3. Extract the game data from your disc image with the PC data tool and copy it to `apps/wiipout3/assets/`.
+3. Make `wiipout3.evil` from your disc image with the data converter page, and put it next to `boot.dol`. An `assets` folder also works. See [INSTALLATION.md](INSTALLATION.md#add-the-game-data).
 
 The build output is always `boot.dol`.
 
