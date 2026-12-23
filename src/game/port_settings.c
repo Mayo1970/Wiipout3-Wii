@@ -1,4 +1,5 @@
 #include "game_main.h"
+#include "cheats.h"
 #include "settings_game.h"
 #include "sound_init.h"
 #include "wipe/config.h"
@@ -22,7 +23,9 @@ enum {
     INPUT_DEVICE, KEYBOARD_PAGE, KEY_BUTTON, KEY_CAPTURE, KEY_RESET, CONTROL_RESET, NAME_COLUMN,
     CONTROLLERS_PAGE, ACTION_PORT_1, ACTION_PORT_2, CONTROLLER_CHOICE, BIND_KEYS, BIND_PAD, BIND_AXIS,
     PRESET, PRESENTATION, ANALOG_AIRBRAKES, ADAPTIVE_AIRBRAKES, TOUCH_OVERLAY, TOUCH_STEERING,
-    MAPPINGS_PAGE, HOTKEYS_PAGE, MENU_CONTROLS_PAGE, DISC_FILES, ADD_MUSIC, REMOVE_MUSIC, STARTUP_UPDATES, DONE,
+    MAPPINGS_PAGE, HOTKEYS_PAGE, MENU_CONTROLS_PAGE, DISC_FILES, ADD_MUSIC, REMOVE_MUSIC, STARTUP_UPDATES,
+    CHEATS_PAGE, STICK_DEAD_ZONE, CAMERA_CONTROL, CHEAT_MOVIES,
+    CHEAT_FIRST, CHEAT_LAST = CHEAT_FIRST + LINK_CHEATS - 1, DONE,
     GAME_FIRST, CONTROL_FIRST = GAME_FIRST + SHIP_GAME_OPTION_COUNT,
 };
 
@@ -82,6 +85,19 @@ static const uint8_t mapping_controls_rows[] = {
     ACTION_PORT_1, ACTION_PORT_2, HOTKEYS_PAGE, MENU_CONTROLS_PAGE, TOUCH_OVERLAY, TOUCH_STEERING, DONE,
 };
 static const uint8_t mapping_player_rows[] = {MAPPINGS_PAGE, ANALOG_AIRBRAKES, ADAPTIVE_AIRBRAKES, DONE};
+static const uint8_t wii_options_rows[] = {
+    AUDIO_PAGE, VIDEO_PAGE, CONTROLLERS_PAGE, GAME_PAGE, MISC_PAGE, CHEATS_PAGE, DISC_FILES, DONE,
+};
+static const uint8_t wii_controls_rows[] = {ACTION_PORT_1, ACTION_PORT_2, DONE};
+static const uint8_t wii_player_rows[] = {STICK_DEAD_ZONE, CAMERA_CONTROL, DONE};
+static const uint8_t cheat_rows[] = {
+    CHEAT_FIRST + LINK_CHEAT_NOFEAR, CHEAT_FIRST + LINK_CHEAT_NOPAIN, CHEAT_FIRST + LINK_CHEAT_UNLIMIT,
+    CHEAT_FIRST + LINK_CHEAT_AXCEL, CHEAT_FIRST + LINK_CHEAT_DROIDS, CHEAT_FIRST + LINK_CHEAT_COLLIDE,
+    CHEAT_FIRST + LINK_CHEAT_ALLTRACK, CHEAT_FIRST + LINK_CHEAT_PROTO, CHEAT_FIRST + LINK_CHEAT_PHANTOM,
+    CHEAT_FIRST + LINK_CHEAT_ALLTNT, CHEAT_FIRST + LINK_CHEAT_ALLCNG, CHEAT_FIRST + LINK_CHEAT_CRAFTS,
+    CHEAT_FIRST + LINK_CHEAT_MIRROR, CHEAT_MOVIES, DONE,
+};
+_Static_assert(sizeof cheat_rows == LINK_CHEATS + 2, "a row per cheat, the movies and DONE");
 static const char *const action_labels[RACE_ACTIONS] = {
     "PITCH UP", "PITCH DOWN", "STEER LEFT", "STEER RIGHT", "PAUSE",
     "ACCELERATE", "FIRE", "CHANGE VIEW", "DROP", "LEFT AIRBRAKE", "RIGHT AIRBRAKE",
@@ -224,14 +240,23 @@ const char *ship_settings_title(const ShipGame *game, ShipSettingsPage page)
     case SHIP_SETTINGS_PAD_2: return message(game, 131);
     case SHIP_SETTINGS_KEYS_1: case SHIP_SETTINGS_KEYS_2: return "KEYBOARD BINDINGS";
     case SHIP_SETTINGS_POSITION: return message(game, 157);
+    case SHIP_SETTINGS_CHEATS: return "CHEATS";
     case SHIP_SETTINGS_NAME_1: return message(game, 249);
     case SHIP_SETTINGS_NAME_2: return message(game, 250);
     default: return SHIP_PORT_SETTINGS_TITLE;
     }
 }
 
-static const uint8_t *settings_rows(ShipSettingsPage page, const LinkSettings *values)
+static const uint8_t *settings_rows(ShipSettingsPage page, const ShipPortSettings *settings)
 {
+    const LinkSettings *values = &settings->values;
+    if (settings->wii.present) switch (page) {
+    case SHIP_SETTINGS_OPTIONS: return wii_options_rows;
+    case SHIP_SETTINGS_CONTROLLERS: return wii_controls_rows;
+    case SHIP_SETTINGS_ACTION_PORT_1: case SHIP_SETTINGS_ACTION_PORT_2: return wii_player_rows;
+    case SHIP_SETTINGS_CHEATS: return cheat_rows;
+    default: break;
+    }
     const bool actions = (values->input_devices & LINK_INPUT_ACTION_MENU) != 0;
     const bool mappings = (values->input_devices & LINK_INPUT_MAPPINGS) != 0;
     switch (page) {
@@ -397,7 +422,7 @@ static ShipSettingsAction name_save(ShipGame *game, unsigned player, bool paused
                                           ship_executable_word(&game->executable, 0x80173a3c + i * 4), 9);
         uint8_t code[9] = {0};
         memcpy(code, game->port_settings.name, 8);
-        const uint32_t matched = ship_cheat_codes(code, codes, &race_cheat_flags, &player_profile);
+        const uint32_t matched = ship_cheats_code(game, code, codes);
         if (matched & SHIP_CHEAT_MOVIES) return SHIP_SETTINGS_NAME_MOVIES;
         if (matched) game->frontend.name_flash = true;
     }
@@ -598,9 +623,9 @@ ShipSettingsAction ship_port_settings_input(ShipGame *game, ShipSettingsPage sec
     if (section == SHIP_SETTINGS_AUDIO && page->music_picker.count) return music_picker_input(game, input, paused);
     if (section >= SHIP_SETTINGS_BIND_KEYS_1 && section <= SHIP_SETTINGS_BIND_AXIS_2)
         return binding_input(game, section, input);
-    if (section >= SHIP_SETTINGS_MAP_1) return map_input(game, section, input);
+    if (section >= SHIP_SETTINGS_MAP_1 && section <= SHIP_SETTINGS_MENU_CONTROLS) return map_input(game, section, input);
     RosterEntry *entry = &game->entry;
-    const uint8_t *rows = settings_rows(section, values);
+    const uint8_t *rows = settings_rows(section, page);
     const bool presets = rows == preset_video_rows;
     unsigned *selection = section == SHIP_SETTINGS_OPTIONS ? &page->option_row :
                           section == SHIP_SETTINGS_GAME ? &page->game_row :
@@ -750,6 +775,13 @@ ShipSettingsAction ship_port_settings_input(ShipGame *game, ShipSettingsPage sec
             goto action_effect;
         }
     }
+    if (confirm && row == CHEAT_MOVIES) return SHIP_SETTINGS_PLAY_MOVIES;
+    if (confirm && row == CHEATS_PAGE) {
+        page->page = SHIP_SETTINGS_CHEATS;
+        page->row = 0;
+        page->open = true;
+        goto action_effect;
+    }
     if (confirm && (row == CONTROLLERS_PAGE || row == ACTION_PORT_1 || row == ACTION_PORT_2)) {
         page->page = row == CONTROLLERS_PAGE ? SHIP_SETTINGS_CONTROLLERS :
             (ShipSettingsPage)(SHIP_SETTINGS_ACTION_PORT_1 + (row == ACTION_PORT_2));
@@ -830,7 +862,8 @@ ShipSettingsAction ship_port_settings_input(ShipGame *game, ShipSettingsPage sec
         }
         const int direction = ship_menu_input(input, 2) ? -1 : ship_menu_input(input, 3) ? 1 : 0;
         const bool accept = row == OFFSET_RESET || row == CONTROL_RESET || row == PRESENTATION ||
-            row == TOUCH_STEERING || row == STARTUP_UPDATES ||
+            row == TOUCH_STEERING || row == STARTUP_UPDATES || row == CAMERA_CONTROL ||
+            (row >= CHEAT_FIRST && row <= CHEAT_LAST) ||
             (row == OVERLAY && (values->input_devices & LINK_INPUT_OSD_MASK));
         if (row_disabled(values, row) || (!direction && !(accept && confirm))) return action;
         bool host = true;
@@ -841,7 +874,24 @@ ShipSettingsAction ship_port_settings_input(ShipGame *game, ShipSettingsPage sec
         } else if (row >= GAME_FIRST) {
             if (!ship_settings_game_step(game, (ShipGameOption)(row - GAME_FIRST), direction)) return action;
             host = false;
+        } else if (row >= CHEAT_FIRST && row <= CHEAT_LAST) {
+            ship_cheats_toggle(game, row - CHEAT_FIRST);
+            host = false;
         } else switch (row) {
+        case STICK_DEAD_ZONE: {
+            uint8_t *zone = &page->wii.dead_zone[action_player(section)];
+            const int next = *zone + direction * LINK_DEAD_ZONE_STEP;
+            if (next < 0 || next > LINK_DEAD_ZONE_MAX) return action;
+            *zone = (uint8_t)next;
+            page->wii_changed = true;
+            host = false;
+            break;
+        }
+        case CAMERA_CONTROL:
+            page->wii.camera[action_player(section)] ^= 1;
+            page->wii_changed = true;
+            host = false;
+            break;
         case PRESET: preset_step(values, direction); break;
         case PRESENTATION: values->flags ^= LINK_SETTINGS_PRESENTATION_ORIGINAL; break;
         case INPUT_DEVICE: {
@@ -1052,7 +1102,13 @@ static const char *settings_value(const ShipGame *game, unsigned row, unsigned b
     const LinkSettings *v = &game->port_settings.values;
     const RosterEntry *entry = &game->entry;
     const bool video_v2 = (v->flags & LINK_SETTINGS_VIDEO_V2) != 0;
+    const LinkWiiOptions *wii = &game->port_settings.wii;
+    if (row >= CHEAT_FIRST && row <= CHEAT_LAST) return wii->cheats & (1u << (row - CHEAT_FIRST)) ? "ON" : "OFF";
     switch (row) {
+    case STICK_DEAD_ZONE:
+        snprintf(number, 16, "%u%%", wii->dead_zone[brake_port]);
+        return number;
+    case CAMERA_CONTROL: return wii->camera[brake_port] ? "ON" : "OFF";
     case PRESET: {
         static const char *const names[] = {
             [VIDEO_CLASSIC] = "CLASSIC", [VIDEO_IMPROVED] = "IMPROVED", [VIDEO_MODERN] = "MODERN",
@@ -1359,7 +1415,7 @@ void ship_port_settings_draw(const ShipGame *game, ShipSettingsPage section,
     const bool legacy = section == SHIP_SETTINGS_LEGACY;
     const LinkSettings *values = &page->values;
     const bool video_v2 = (values->flags & LINK_SETTINGS_VIDEO_V2) != 0;
-    const uint8_t *rows = settings_rows(section, values);
+    const uint8_t *rows = settings_rows(section, page);
     const bool presets = rows == preset_video_rows;
     const unsigned selection = settings_selection(game, section, pause != NULL);
     const char *const labels[DONE + 1] = {
@@ -1400,6 +1456,21 @@ void ship_port_settings_draw(const ShipGame *game, ShipSettingsPage section,
         [KEYBOARD_PAGE] = "KEYBOARD BINDINGS", [KEY_BUTTON] = "BUTTON",
         [KEY_CAPTURE] = "KEY", [KEY_RESET] = "RESET KEYS",
         [NAME_1] = "PLAYER 1 NAME", [NAME_2] = "PLAYER 2 NAME", [CONTROL_RESET] = message(game, 140),
+        [CHEATS_PAGE] = "CHEATS", [STICK_DEAD_ZONE] = "STICK DEADZONE", [CAMERA_CONTROL] = "CAMERA CONTROL",
+        [CHEAT_FIRST + LINK_CHEAT_NOFEAR] = "INVULNERABILITY",
+        [CHEAT_FIRST + LINK_CHEAT_NOPAIN] = "INFINITE HYPERTHRUST",
+        [CHEAT_FIRST + LINK_CHEAT_UNLIMIT] = "INFINITE WEAPONS",
+        [CHEAT_FIRST + LINK_CHEAT_AXCEL] = "SUPER SPEED-UPS",
+        [CHEAT_FIRST + LINK_CHEAT_DROIDS] = "RESCUE DROID SHIPS",
+        [CHEAT_FIRST + LINK_CHEAT_COLLIDE] = "ORIGINAL COLLISIONS",
+        [CHEAT_FIRST + LINK_CHEAT_ALLTRACK] = "ALL CIRCUITS",
+        [CHEAT_FIRST + LINK_CHEAT_PROTO] = "PROTOTYPE CIRCUITS",
+        [CHEAT_FIRST + LINK_CHEAT_PHANTOM] = "PHANTOM CLASS",
+        [CHEAT_FIRST + LINK_CHEAT_ALLTNT] = "ALL TOURNAMENTS",
+        [CHEAT_FIRST + LINK_CHEAT_ALLCNG] = "ALL CHALLENGES",
+        [CHEAT_FIRST + LINK_CHEAT_CRAFTS] = "ALL TEAMS",
+        [CHEAT_FIRST + LINK_CHEAT_MIRROR] = "MIRRORED TRACKS",
+        [CHEAT_MOVIES] = "PLAY EXTRA MOVIES",
         [RECORDS] = message(game, 120), [LOAD_SAVE] = message(game, 122), [DONE] = message(game, 219),
     };
     const unsigned max = values->r_box_limit;
@@ -1421,9 +1492,10 @@ void ship_port_settings_draw(const ShipGame *game, ShipSettingsPage section,
     int y = pause ? (legacy ? pause->rows[2] - (max ? 17 : values->draw_distance ? 12 : 0) : pause->rows[2]) : 94;
     int dy = legacy ? (pause ? (input_lag ? 11 : max ? 12 : values->draw_distance ? 14 : 16)
                              : (input_lag ? 8 : max ? 9 : 10)) : pause ? 12 : 9;
-    if (presets) {
+    if (presets || section == SHIP_SETTINGS_CHEATS) {
+        const unsigned row_count = presets ? PRESET_VIDEO_COUNT : sizeof cheat_rows;
         int count = 0;
-        for (unsigned i = 0; i < PRESET_VIDEO_COUNT; ++i)
+        for (unsigned i = 0; i < row_count; ++i)
             count += row_visible(game, section, rows[i], pause != NULL);
         /* Leave a pixel before the hint. Tighten the gaps first, then move
          * the list up without shrinking the 10px pause or 8px frontend type. */
@@ -1435,7 +1507,7 @@ void ship_port_settings_draw(const ShipGame *game, ShipSettingsPage section,
         binding_draw(game, section, text, pause, y);
         return;
     }
-    if (section >= SHIP_SETTINGS_MAP_1) {
+    if (section >= SHIP_SETTINGS_MAP_1 && section <= SHIP_SETTINGS_MENU_CONTROLS) {
         map_draw(game, section, text, pause, y);
         return;
     }
@@ -1690,6 +1762,10 @@ static const char *option_hint(const ShipPortSettings *page, unsigned row)
         [AUTO_RECORD] = "How race replays are saved",
         [SKIP_MOVIES] = "Skip startup movies",
         [STARTUP_UPDATES] = "Look for new versions at launch",
+        [CHEATS_PAGE] = "Turn cheats on or off",
+        [CHEAT_MOVIES] = "Confirm to play the movies",
+        [STICK_DEAD_ZONE] = "Stick movement to ignore",
+        [CAMERA_CONTROL] = "Turn the race camera by hand",
         [DONE] = "Confirm to go back",
     };
     if (row == PRESET) return presets[page->values.video_preset & ~VIDEO_HAS_CUSTOM];
@@ -1734,7 +1810,7 @@ void ship_port_settings_hint(const ShipGame *game, ShipExtendedTextRenderer *tex
         ship_text_extended_string(text, (const uint8_t *)hint, x, y, 8, color, shade);
         return;
     }
-    const uint8_t *rows = settings_rows(section, &page->values);
+    const uint8_t *rows = settings_rows(section, page);
     const unsigned selection = settings_selection(game, section, paused);
     const unsigned row = rows == preset_video_rows ? rows[selection] : focused_row(rows, game, section, selection, paused);
     const bool locked = rows == preset_video_rows && row != DONE && (page->values.input_devices & LINK_INPUT_SIM_LOCKED);

@@ -37,6 +37,9 @@ void ship_wall_scrape(Ship *ship, const TrackFace *face, const TrackPoint *corne
         if (turn > 900)
             turn = 900;
         ship->rate[0] = (int16_t)(uint16_t)((uint32_t)(uint16_t)ship->rate[0] + (uint32_t)(spin > 0 ? turn : -turn));
+    } else if (in->mode == SHIP_WALL_REBOUND) {
+        const int32_t turn = (ship->speed >> 3) + 200;
+        ship_wall_rebound(ship, face, spin, turn > 900 ? 900 : turn, in->substepped);
     }
     VECTOR at = {(int32_t)((uint32_t)ship->pos.vx + (uint32_t)(ship->dir[0] >> 3)),
                  (int32_t)((uint32_t)ship->pos.vy + (uint32_t)(ship->dir[1] >> 3)),

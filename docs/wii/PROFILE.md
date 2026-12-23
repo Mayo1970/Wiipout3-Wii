@@ -1,40 +1,117 @@
-# Frame time (WP3-29, WP3-30, WP3-31, WP3-33)
+# Frame time on the Wii
 
-`make wii WII_PROFILE=1` builds a DOL in `build/wii-profile` that logs the time of each subsystem for every race picture. `sh tools/profile.sh [TRACK...]` builds it, plays one autopilot race per track in headless Dolphin and prints the tables. It needs the data from `sh tools/data_tool.sh`, and Python on the PC. The logs and recordings go to `build/profile`, or `build/profile-60` at 60 Hz.
+In Dolphin, no measured race missed a vsync, although a few pictures took longer than the time between two vsyncs.
+
+| Race | Time available per picture | Mean, by track | Pictures that took longer |
+|---|---|---|---|
+| One player, 60 Hz, 22 tracks | 16.7 ms | 6.3 to 9.0 ms | 0.8% at most |
+| Two players, 60 Hz, 4 tracks | 16.7 ms | 7.9 to 11.3 ms | 0.2% at most |
+| One player, PAL 50 Hz, Gare d'Europa | 20 ms | 9.5 ms | 2 of 10516, in an earlier build |
+| Two players, PAL 50 Hz, 2 tracks | 20 ms | 10.4 to 12.4 ms | 1 in each race |
+
+A late picture causes no visible delay while a finished picture is still queued ahead of it. The queue holds up to two, so several late pictures in a row can empty it and miss a vsync. In the latest builds, the slowest picture is one of the first in the race: 26.3 ms on Gare d'Europa with one player, and 34.0 ms on Porto Kora with two.
+
+**Every time on this page is from Dolphin.** The port runs on a real Wii with a good framerate, but its times there are not measured. Dolphin doesn't model the Wii's caches, its memory speed or the time that GX needs to draw, so real hardware can be slower.
+
+[All results](#all-results) has the times for each track.
+
+## Measure it
+
+You need Docker, Python on the PC, and the game data from `sh tools/data_tool.sh`. To profile one track at 60 Hz:
+
+```sh
+PROFILE_VIDEO=eurgb60 sh tools/profile.sh gare-d-europa
+```
+
+The script builds the game with `WII_PROFILE=1`, plays one autopilot race per track in headless Dolphin and prints two tables, in microseconds:
+
+- The first has a row for each track, the highest mean first. `fields` is the number of pictures. `>16.7ms` is the share that is late at 60 Hz, and `>20.0ms` the share that is late at 50 Hz. `missed` is the number of missed vsyncs.
+- The second splits the time of one track, the first in that table, by subsystem. To see the split of a track, name only that track.
+
+To test a change, run the same track before and after it. The times repeat, whatever the load of the PC is. Keep the first run's output: the next run of that track replaces its log.
+
+Without a track, it runs `porto-kora`, `sampa-run`, `hi-fumii`, `p-mar-project`, `stanza-inter`, `mega-mall`, `manor-top` and `terminal`. The others are `talons-reach`, `altima-vii`, `sagarmatha`, `phenitia-park`, `terramax`, `gare-d-europa`, `odessa-keys`, `arridos-iv`, and `prototype-1` to `prototype-6`.
 
 | Variable | Use |
 |---|---|
-| `PROFILE_SPEED` | `vector`, `venom`, `rapier` or `phantom` (default). |
 | `PROFILE_VIDEO` | `pal` (576i 50 Hz, default) or `eurgb60` (480i 60 Hz). |
-| `PROFILE_SPLIT` | `horizontal` or `vertical` profiles a two-player race with 4 ships. The output folder gets that suffix. |
+| `PROFILE_SPLIT` | `horizontal` or `vertical` profiles a two-player race with 4 ships. |
+| `PROFILE_SPEED` | `vector`, `venom`, `rapier` or `phantom` (default). |
 | `PROFILE_JOBS` | Races at the same time. The default is 4. |
 | `TIMEOUT` | The limit per race in seconds. The default is 1500. |
 | `SMOKE_ASSETS`, `DOLPHIN_IMAGE` | As in [SMOKE.md](SMOKE.md). |
 
-`make wii WII_PROFILE=1 WII_SD_DELAY_US=N` also adds N us to each SD access, because Dolphin's SD card is faster than a real one. Make does not track it, so delete `build/wii-profile/wii/profile.o` first.
+The logs and recordings go to `build/profile`, or `build/profile-60` at 60 Hz, with `-horizontal` or `-vertical` added for two players. If the build fails, read `build.log` there. If a track has "no finished race", read its `TRACK.log`; a race that reached the limit needs a higher `TIMEOUT`.
 
-## Method
+## Where a picture's time goes
 
-- `src/wii/profile.c` keeps one ledger. At any moment one slot is current, so the slots add up to the wall time.
-- The music worker can interrupt every other part. Its time is taken out of their slots and has its own column. Its waits for the SD card do not count.
-- "Frame time" is all the work of one shown picture. The vsync wait does not count.
-- A `WIIPOUT3_PROFILE_SD` line shows each field in which the game or the window waited for the SD card. The music and save threads do not count.
-- The rows stay in MEM2 until the finish, because logging costs time.
-- A missed vsync is a vsync in the race that shows no new picture. The count starts at the third race picture, when the queue of finished pictures is full.
-- Each race is a single race at Phantom speed with 12 ships and live play's settings, from the grid to the end of the player's race.
+G, the game's own code, runs in 20 ms PAL fields and updates the race in every second one, 25 times per second. It records each scene and doesn't draw it. The host, the code around G, draws the scene with the Classic renderer once per vsync, in between two updates: 60 pictures per second at 60 Hz, and 50 on PAL 50 Hz. A picture that also carries an update takes longer than the one after it.
 
-Limits:
+This is Gare d'Europa with one player, from the same build as the 22-track table. Times are in ms per picture. "Slowest 5%" is the mean over the slowest 5% of pictures.
 
-- Dolphin does not model the Wii's caches, its memory speed or the time that GX needs to draw. `gx_wait` is therefore close to 0. Real hardware can be slower. WP3-25 checks it.
-- The times repeat, whatever the load of the PC is.
+| Subsystem | Slots | 60 Hz, mean | 60 Hz, slowest 5% | 50 Hz, mean | 50 Hz, slowest 5% |
+|---|---|---|---|---|---|
+| Game update | `game` | 0.09 | 0.22 | 0.11 | 0.22 |
+| Classic draw | `draw` | 1.17 | 3.92 | 1.41 | 4.05 |
+| Scene copy and view | `scene`, `view` | 4.21 | 7.41 | 4.27 | 7.68 |
+| GX | `gp0`, `gx_texture`, `gx_copy`, `gx_wait`, `present` | 0.01 | 0.02 | 0.01 | 0.02 |
+| Picture and link copies | `picture`, `link` | 0.02 | 0.02 | 0.02 | 0.02 |
+| SPU | `spu`, `sound_out` | 2.69 | 3.32 | 3.24 | 3.29 |
+| Music | `music_read`, `worker` | 0.34 | 0.57 | 0.41 | 0.53 |
+| Other | `reply`, `host` | 0.11 | 0.27 | 0.13 | 0.28 |
+| **Total** | | **8.64** | **15.75** | **9.61** | **16.09** |
 
-## How a race is shown
+The row names are those that the script prints. **"Classic draw" is not the Classic renderer:** it is G's own drawing code, which records the scene. Classic runs in `view`, the largest slot. `gx_wait` can't show how long a real Wii waits for GX, because Dolphin doesn't model the time that GX needs to draw.
 
-The game still updates at the stock PAL rate. G records each race scene and does not draw it. The host draws that scene with Classic once per vsync, in between two updates: 60 pictures per second on a 60 Hz mode and 50 on PAL 50 Hz. Up to two finished pictures wait for their vsync, so one slow picture does not show.
+To find the code behind a slot, search `src/` for its `PROFILE_` name: `view` is `PROFILE_VIEW`. For `game`, `draw`, `gp0`, `spu` and `reply`, search for the `SHIP_CPU_` phases instead: `ship_cpu_slot()` in `src/game/cpu_profile.h` shows which phases go to each slot. `worker` is the music worker's time between `profile_worker_begin()` and `profile_worker_end()`.
 
-## Result per track, 60 Hz
+### What keeps it fast
 
-A 60 Hz field has 16.7 ms. Times are in ms per picture.
+Keep these when you change the code:
+
+- **Picture and link copies:** the window shows the drawn page straight from its GX texture. The link copies from the writer straight to the reader.
+- **GX:** no picture is copied back to VRAM, and CLUTs stay in TMEM. A primitive with the same texture and style as the one before it skips the checks.
+- **GTE:** projection takes an exact 32-bit path where no overflow is possible. It gave the same result as the older path in 20 million random cases.
+- **SPU:** voices are mixed in blocks of 64 samples, with a fast path for a steady envelope. The output is the same bit for bit as before.
+- **Music:** the worker pauses after each block it decodes, instead of decoding half a second at once. On Gare d'Europa, this cut its time in the picture where the next track starts from 13.3 to 3.7 ms, and that picture from 27.9 to 18.0 ms or less.
+- **Saves:** `src/wii/file_writer.c` writes the cards, the trial files and the settings on a thread with a lower priority than the game's. The card images stay in MEM2, and the game reads them from there.
+
+Before the first four changes, Gare d'Europa on PAL 50 Hz had a mean of 22.1 ms, and 95% of its pictures took 32.8 ms or less. After them, the mean was 9.6 ms, and 95% took 14.6 ms or less.
+
+## SD card waits
+
+Dolphin's SD card is faster than a real one. `WII_SD_DELAY_US` adds a delay in microseconds to each SD access:
+
+```sh
+rm -f build/wii-profile/wii/profile.o
+sh tools/docker-make.sh wii WII_PROFILE=1 WII_SD_DELAY_US=20000
+```
+
+The result is `build/wii-profile/boot.dol`. **Delete `profile.o` again when you change or remove the delay.** Make doesn't track the delay, so the next profile build keeps the old one, even when `tools/profile.sh` starts that build.
+
+A `WIIPOUT3_PROFILE_SD` line in Dolphin's log shows each field in which the game or the host waited for the SD card, with the number of waits and their total time. Waits of the music and save threads don't count. A scripted live session in Dolphin, with 20 ms added to each access, gave these waits:
+
+| Part | Waits for the SD card |
+|---|---|
+| Settings, card and trial file saves | None |
+| Menus and a race, after their loading | None |
+| Boot, race loading | Expected: the game loads its data there |
+| Logo and intro movies | 1 to 5 accesses in some fields, because the movie is read from the card as it plays |
+| The Load Ghost list, and the start of a ghost | 5 accesses each with one ghost. More ghosts need more. |
+
+## How the times are taken
+
+- **The race:** by default, a single race at Phantom speed with 12 ships and live play's settings, from the grid to the end of the player's race.
+- **A picture's time:** all the work of one shown picture, without the vsync wait. `src/wii/profile.c` charges it to one slot at a time. The music worker can interrupt every other part, so its time is taken out of their slots and counted in `worker`, without its waits for the SD card.
+- **A missed vsync:** a vsync in the race that shows no new picture. The count starts after the third race picture is drawn, because the first pictures fill the queue.
+- **Logging:** it costs time, so the rows stay in memory until the finish.
+- **Repeat runs:** Dolphin emulates the CPU and GPU on one PC core, so that the times repeat.
+
+## All results
+
+### One player
+
+These races ran at 60 Hz. Times are in ms per picture. 95% of the pictures take the time under "95%" or less; "99%" works the same way. Shares are rounded, so 0.0% can still include a few late pictures.
 
 | Track | Mean | 95% | 99% | Slowest | Pictures over 16.7 ms | Missed vsyncs |
 |---|---|---|---|---|---|---|
@@ -61,36 +138,7 @@ A 60 Hz field has 16.7 ms. Times are in ms per picture.
 | Prototype 4 | 6.4 | 9.9 | 11.0 | 20.9 | 0.0% | 0 |
 | Prototype 2 | 6.3 | 9.7 | 10.8 | 19.3 | 0.0% | 0 |
 
-## Gare d'Europa, 60 Hz and 50 Hz
-
-It was the heaviest track before WP3-30. On PAL 50 Hz: Mean 9.6 ms, 95% 14.6 ms, 99% 16.8 ms, slowest 27.9 ms, 0 missed vsyncs in 10516 pictures. Before WP3-30, the PAL mean was 22.1 ms and the 95% was 32.8 ms.
-
-Times are in ms per picture.
-
-| Subsystem | 60 Hz, mean | 60 Hz, slowest 5% | 50 Hz, mean | 50 Hz, slowest 5% |
-|---|---|---|---|---|
-| Game update | 0.09 | 0.22 | 0.11 | 0.22 |
-| Classic draw | 1.17 | 3.92 | 1.41 | 4.05 |
-| Scene copy and view | 4.21 | 7.41 | 4.27 | 7.68 |
-| GX | 0.01 | 0.02 | 0.01 | 0.02 |
-| Picture and link copies | 0.02 | 0.02 | 0.02 | 0.02 |
-| SPU | 2.69 | 3.32 | 3.24 | 3.29 |
-| Music | 0.34 | 0.57 | 0.41 | 0.53 |
-| Other | 0.11 | 0.27 | 0.13 | 0.28 |
-| **Total** | **8.64** | **15.75** | **9.61** | **16.09** |
-
-## What WP3-30 changed
-
-| Part | Change |
-|---|---|
-| Picture and link copies | The window shows the drawn page straight from its GX texture. The link copies from the writer to the reader, with no ring between. |
-| GX | No copy back to VRAM per picture. CLUTs stay in TMEM. A primitive with the last texture and style skips the checks. |
-| GTE | An exact 32-bit path for projection, used where no overflow is possible. 20 million random cases give the same result as before. |
-| SPU | Voices are mixed in blocks of 64 samples, with a fast path for a steady envelope. The output is the same bit for bit. |
-
-## What WP3-31 changed
-
-The tables above are from WP3-30. These results are from WP3-31, with 0 missed vsyncs in each race:
+The build of that table came before the music and save changes in [What keeps it fast](#what-keeps-it-fast). These races have them:
 
 | Race | Mean | 95% | 99% | Slowest |
 |---|---|---|---|---|
@@ -98,22 +146,11 @@ The tables above are from WP3-30. These results are from WP3-31, with 0 missed v
 | Sagarmatha, 60 Hz | 8.8 | 13.6 | 15.1 | 25.0 |
 | Gare d'Europa, PAL 50 Hz | 9.5 | 14.3 | 16.4 | 26.3 |
 
-- **Music track change:** the worker decoded half a second of music without a pause. It now pauses after each block. On Gare d'Europa its time in the picture where the next track starts went from 13.3 to 3.7 ms, and that picture from 27.9 to 18.0 ms or less.
-- **Saves:** `src/wii/file_writer.c` writes the cards, the trial files and the settings on a thread below the game. The card images stay in MEM2, so the game also reads them from there.
+The two-player table below is from a later build. That build's one-player mean at 60 Hz is 9.0 ms on Sagarmatha and 8.6 ms on Gare d'Europa.
 
-A scripted live session in Dolphin, with 20 ms added to each SD access, gave these waits:
+### Two players
 
-| Part | Fields that waited for the SD card |
-|---|---|
-| Settings, card and trial file saves | None |
-| Menus and a race, after their loading | None |
-| Boot, race loading | Expected: the game loads its data there |
-| Logo and intro movies | 1 to 5 accesses in some fields, because the movie is read from the card as it plays |
-| The Load Ghost list, and the start of a ghost | 5 accesses each with one ghost. More ghosts need more. |
-
-## Two players (WP3-33)
-
-A two-player race has 4 ships, and the autopilot drives both players. The four tracks are the heaviest of the single-player table, less Odessa Keys. Every race has 0 missed vsyncs. Times are in ms per picture.
+A two-player race has 4 ships, and the autopilot drives both players. The tracks have four of the five highest one-player means. Odessa Keys, the third highest, is not measured with two players. Times are in ms per picture.
 
 | Track | Mode | Split | Mean | 95% | 99% | Slowest | Pictures over 16.7 ms |
 |---|---|---|---|---|---|---|---|
@@ -130,10 +167,6 @@ A two-player race has 4 ships, and the autopilot drives both players. The four t
 | Stanza Inter | PAL 50 Hz | Horizontal | 11.6 | 14.5 | 15.6 | 32.7 | 0.2% |
 | Stanza Inter | PAL 50 Hz | Vertical | 10.4 | 13.3 | 14.5 | 31.4 | 0.1% |
 
-- The mean is higher than with one player, because each picture draws two views. The 99% is a little lower, because fewer ships race.
-- The same build gives Sagarmatha 9.0 ms and Gare d'Europa 8.6 ms with one player at 60 Hz, with 0 missed vsyncs.
-- These numbers are from Dolphin. Two players are not measured on hardware.
+At 60 Hz the mean is higher than in the one-player table, except on Gare d'Europa with a vertical split, and the 99% is lower on all four tracks. Each picture draws two views, but 4 ships race instead of 12.
 
-## What is left
-
-The slowest picture of a race is now one near its start (26.3 ms on Gare d'Europa, 34.0 ms with two players). The queue of finished pictures covers it.
+On PAL 50 Hz, a picture is late only after 20 ms. That happened to one picture in each of the four PAL races.

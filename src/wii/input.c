@@ -11,7 +11,6 @@
 #include "../../include/wipe/link.h"
 #include "../../include/wipe/pad.h"
 
-#define DEAD_ZONE 0.2f
 #define GC_STICK_DIVISOR 72.0f
 #define GC_TRIGGER_CLICK (0.15f * 255.0f)
 #define STICK_HALF 0.5f
@@ -38,6 +37,8 @@ static const char *const kind_names[] = {"none", "sideways", "nunchuk", "classic
 
 typedef struct {
     int report_key;
+    float dead_zone;
+    bool camera;
     RemoteKind kind;
     bool gc;
     bool home, format_sent;
@@ -83,20 +84,20 @@ static uint32_t dpad(uint32_t held, uint32_t up, uint32_t down, uint32_t left, u
         when(held & right, PAD_RIGHT);
 }
 
-static void dead_zone(Vec2 *v)
+static void dead_zone(Vec2 *v, float zone)
 {
     const float m = sqrtf(v->x * v->x + v->y * v->y);
-    if (m <= DEAD_ZONE) {
+    if (m <= zone) {
         v->x = v->y = 0;
         return;
     }
-    const float scale = (fminf(m, 1.0f) - DEAD_ZONE) / ((1.0f - DEAD_ZONE) * m);
+    const float scale = (fminf(m, 1.0f) - zone) / ((1.0f - zone) * m);
     v->x *= scale;
     v->y *= scale;
 }
 
 /* libogc gives NaN for an uncalibrated stick; that reads as centre. */
-static Vec2 joystick_vec(const joystick_t *j)
+static Vec2 joystick_vec(const joystick_t *j, float zone)
 {
     Vec2 v = {0, 0};
     if (!isfinite(j->ang) || !isfinite(j->mag)) return v;
@@ -104,14 +105,14 @@ static Vec2 joystick_vec(const joystick_t *j)
     const float angle = j->ang * (3.14159265f / 180.0f);
     v.x = sinf(angle) * mag;
     v.y = cosf(angle) * mag;
-    dead_zone(&v);
+    dead_zone(&v, zone);
     return v;
 }
 
-static Vec2 gc_stick(s8 x, s8 y)
+static Vec2 gc_stick(s8 x, s8 y, float zone)
 {
     Vec2 v = {x / GC_STICK_DIVISOR, y / GC_STICK_DIVISOR};
-    dead_zone(&v);
+    dead_zone(&v, zone);
     return v;
 }
 
@@ -155,11 +156,11 @@ static void scan_remote(int p, Player *pl)
 
     pl->on[2] = pl->on[3] = false;
     if (kind == REMOTE_NUNCHUK) {
-        pl->stick[2] = joystick_vec(&data->exp.nunchuk.js);
+        pl->stick[2] = joystick_vec(&data->exp.nunchuk.js, pl->dead_zone);
         pl->on[2] = true;
     } else if (kind == REMOTE_CLASSIC) {
-        pl->stick[2] = joystick_vec(&data->exp.classic.ljs);
-        pl->stick[3] = joystick_vec(&data->exp.classic.rjs);
+        pl->stick[2] = joystick_vec(&data->exp.classic.ljs, pl->dead_zone);
+        pl->stick[3] = joystick_vec(&data->exp.classic.rjs, pl->dead_zone);
         pl->on[2] = pl->on[3] = true;
     }
 }
@@ -176,8 +177,8 @@ static void scan_gc(int p, bool connected, Player *pl)
     pl->gc_held = PAD_ButtonsHeld(p);
     pl->gc_left = PAD_TriggerL(p);
     pl->gc_right = PAD_TriggerR(p);
-    pl->stick[0] = gc_stick(PAD_StickX(p), PAD_StickY(p));
-    pl->stick[1] = gc_stick(PAD_SubStickX(p), PAD_SubStickY(p));
+    pl->stick[0] = gc_stick(PAD_StickX(p), PAD_StickY(p), pl->dead_zone);
+    pl->stick[1] = gc_stick(PAD_SubStickX(p), PAD_SubStickY(p), pl->dead_zone);
 }
 
 void input_init(void)
@@ -187,6 +188,7 @@ void input_init(void)
     for (int p = 0; p < 2; p++) {
         WPAD_SetDataFormat(p, WPAD_FMT_BTNS_ACC_IR);
         players[p].report_key = -1;
+        players[p].dead_zone = LINK_DEAD_ZONE_DEFAULT / 100.0f;
     }
 }
 
@@ -229,7 +231,8 @@ static uint32_t remote_race(const Player *pl)
             when(b & WPAD_BUTTON_PLUS, PAD_START) | when(b & WPAD_BUTTON_MINUS, ACT_MINUS) |
             when(pl->tilt_left, PAD_L2) | when(pl->tilt_right, PAD_R2);
     case REMOTE_NUNCHUK:
-        return dpad(b, WPAD_BUTTON_UP, WPAD_BUTTON_DOWN, WPAD_BUTTON_LEFT, WPAD_BUTTON_RIGHT) |
+        return (pl->camera ? when(b & WPAD_BUTTON_DOWN, PAD_L1) :
+                dpad(b, WPAD_BUTTON_UP, WPAD_BUTTON_DOWN, WPAD_BUTTON_LEFT, WPAD_BUTTON_RIGHT)) |
             when(b & WPAD_BUTTON_A, PAD_CROSS) | when(b & WPAD_BUTTON_B, PAD_CIRCLE) |
             when(b & WPAD_BUTTON_2, PAD_SQUARE) | when(b & WPAD_BUTTON_1, PAD_R1) |
             when(b & WPAD_BUTTON_PLUS, PAD_START) | when(b & WPAD_BUTTON_MINUS, ACT_MINUS) |
@@ -323,6 +326,23 @@ static uint32_t axis_byte(float v)
     return b <= 0.0f ? 0u : b >= 255.0f ? 255u : (uint32_t)b;
 }
 
+/* Where the player points the camera. Down is the rear view (race_act), so it never lowers the camera. */
+static Vec2 camera_vec(const Player *pl)
+{
+    Vec2 v = {0, 0};
+    if (!pl->camera) return v;
+    if (pl->on[1]) v = pl->stick[1];
+    if (pl->on[3] && fabsf(pl->stick[3].x) + fabsf(pl->stick[3].y) > fabsf(v.x) + fabsf(v.y)) v = pl->stick[3];
+    if (pl->kind == REMOTE_NUNCHUK) {
+        const uint32_t b = pl->buttons;
+        if (b & (WPAD_BUTTON_LEFT | WPAD_BUTTON_RIGHT))
+            v.x = (b & WPAD_BUTTON_RIGHT ? 1.0f : 0.0f) - (b & WPAD_BUTTON_LEFT ? 1.0f : 0.0f);
+        if (b & WPAD_BUTTON_UP) v.y = 1.0f;
+    }
+    v.y = fmaxf(v.y, 0.0f);
+    return v;
+}
+
 /* Steer and pitch from the larger of the GameCube and the remote stick. */
 static uint32_t axes_for(const Player *pl, bool in_menu)
 {
@@ -339,7 +359,8 @@ static uint32_t axes_for(const Player *pl, bool in_menu)
             s = *v;
         }
     }
-    return 0x8080u | axis_byte(s.x) << 16 | axis_byte(-s.y) << 24;
+    const Vec2 look = camera_vec(pl);
+    return axis_byte(look.x) | axis_byte(-look.y) << 8 | axis_byte(s.x) << 16 | axis_byte(-s.y) << 24;
 }
 
 static bool menu_has_back(const LinkFrame *frame)
@@ -399,6 +420,10 @@ void input_fill(const LinkFrame *last, LinkAsk *ask)
     const bool menu_back = menu_has_back(last);
     const bool in_menu = menu_back || last->phase == PHASE_ELSEWHERE;
     uint32_t pad = 0;
+    for (int p = 0; p < 2; p++) {
+        players[p].dead_zone = ask->wii.dead_zone[p] / 100.0f;
+        players[p].camera = ask->wii.camera[p] != 0;
+    }
     if (in_menu) {
         uint16_t menu = menu_bits(&players[0]) | menu_bits(&players[1]);
         if (menu_back && (menu & PAD_START)) menu = (menu & ~PAD_START) | PAD_CROSS;

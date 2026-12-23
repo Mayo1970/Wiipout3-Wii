@@ -1,5 +1,6 @@
 /* Retail 8012abe8. Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "game_main.h"
+#include "cheats.h"
 #include "game_state.h"
 #include "ai_control.h"
 #include "pause_menu.h"
@@ -14,6 +15,11 @@
 #include "pal.h"
 
 extern const char challenge_alphabet_e[40], challenge_alphabet[40];
+
+static uint32_t race_name_code(void *context, const uint8_t code[9], const uint8_t *const codes[15])
+{
+    return ship_cheats_code(context, code, codes);
+}
 
 /* The menus' retail tables, once. */
 static void race_menu_load(ShipGameRaceMenu *state, const ShipExecutableData *exe)
@@ -122,7 +128,7 @@ void ship_game_race_pause(ShipGame *game)
         .music_extended = &game->music_extended, .saved_music_extended = game->saved_music_extended,
         .controller_frames = &race->pause_frames,
         .dispatch = &state->action, .statistics_page = &state->statistics_page,
-        .profile = &player_profile, .challenge = &game->challenge, .settings = state->settings,
+        .profile = ship_cheats_profile(game), .challenge = &game->challenge, .settings = state->settings,
         .course = state->next_course, .challenge_slot = &state->challenge_slot,
         .challenge_group = &state->challenge_group, .advance_race = &state->advance_race,
         .advance_challenge = &state->advance_challenge, .course_state = &state->course_state,
@@ -290,7 +296,7 @@ void ship_game_race_results(ShipGame *game)
         .link_status = race_link_mode, .cursor = cursor, .clock = race->timing.clock,
         .shade = game->text_shade, .labels = labels, .counts = counts,
         .initial = &race->pause_initial, .dispatch = &state->action,
-        .profile = &player_profile, .challenge = &game->challenge,
+        .profile = ship_cheats_profile(game), .challenge = &game->challenge,
         .settings = state->settings,
         .course = state->next_course, .challenge_slot = &state->challenge_slot,
         .challenge_group = &state->challenge_group, .advance_race = &state->advance_race,
@@ -440,6 +446,7 @@ void ship_game_race_results(ShipGame *game)
             .alphabet = (const uint8_t *)challenge_alphabet_e,
             .commit_alphabet = (const uint8_t *)challenge_alphabet,
             .alphabet_size = 38, .commit_size = 38,
+            .code = race_name_code, .code_context = game,
             .codes = state->codes, .speed_names = speed_names, .text = &game->text,
             .default_name = native_name ? game->entry.local_p1_name : NULL, .focus = state->name_focus,
         };

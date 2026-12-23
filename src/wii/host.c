@@ -216,6 +216,8 @@ static void live_settings(const HostOptions *options, LinkAsk *ask)
 {
     ask->original = options->original;
     ask->original.present |= LINK_ORIGINAL_KEEP;
+    ask->wii = options->wii;
+    ask->wii.present = 1;
     ask->settings = (LinkSettings){
         .flags = LINK_SETTINGS_ENABLED | LINK_SETTINGS_CATEGORIES | LINK_SETTINGS_VIDEO_V2 | LINK_SETTINGS_MOVIE_OPTION |
                  LINK_SETTINGS_NAME_EDITOR | LINK_SETTINGS_GAME_MENU | LINK_SETTINGS_MENU_BACK |
@@ -238,7 +240,8 @@ static bool take_options(HostOptions *options, const LinkFrame *frame)
         options->music = (flags & LINK_SETTINGS_MUSIC) != 0;
         options->skip_movies = (flags & LINK_SETTINGS_SKIP_MOVIES) != 0;
     }
-    return original || (flags & LINK_SETTINGS_ENABLED);
+    if (frame->wii.present) options->wii = frame->wii;
+    return original || (flags & LINK_SETTINGS_ENABLED) || frame->wii.present;
 }
 
 /* One ask and its reply. A recording's ask carries its input and the start

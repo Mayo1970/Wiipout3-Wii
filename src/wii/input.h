@@ -15,7 +15,7 @@ void input_scan(void);
 bool input_home_pressed(void);
 /* GameCube START on port 0, used only on the error screens. */
 bool input_start_pressed(void);
-/* Fills the pad word and analog axes of `ask` from the last scan. */
+/* Fills the pad word and analog axes of `ask` from the last scan, with the pad settings in `ask->wii`. */
 void input_fill(const LinkFrame *last, LinkAsk *ask);
 
 #endif

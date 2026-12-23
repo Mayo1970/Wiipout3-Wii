@@ -126,8 +126,9 @@ void ship_game_race_restart(ShipGame *game, int32_t mode)
         .phase = race_phase, .challenge_class = game->entry.speed_class,
         .entrants = game->entry.entrant_count, .track = game->entry.track_id,
     });
-    /* Retail first clears the mode when 8018ae34 byte 11 is set; both paths end at 2. */
-    race->collision_mode = 2;
+    /* Retail first clears the mode when 8018ae34 byte 11 is set; both paths end at 2.
+     * Here COLLIDE gets a mode of its own. */
+    race->collision_mode = race_cheat_flags.collision_cheat ? SHIP_WALL_REBOUND : 2;
     if (race_link_enabled != 0 && race_phase != 6) {
         fprintf(stderr, "[G] unported challenge race setup: 80117bb8\n");
         abort();

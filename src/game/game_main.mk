@@ -7,7 +7,7 @@ ifeq ($(WII_HOST),1)
 # G has no disc import on the Wii or in the replay tool (machine_main.c).
 GAME_GRAPHICS_CFLAGS += -DSHIP_WII_HOST
 endif
-GAME_MAIN_UNITS := game_main game_state game_frontend game_frontend_draw game_frontend_input game_race game_race_loop game_race_menu game_race_physics game_race_draw game_race_trails game_music game_movie nfe_cards executable_data port_settings settings_game
+GAME_MAIN_UNITS := game_main game_state game_frontend game_frontend_draw game_frontend_input game_race game_race_loop game_race_menu game_race_physics game_race_draw game_race_trails game_music game_movie nfe_cards executable_data port_settings settings_game cheats
 GAME_MAIN_UNITS += time_trial race_entry recording_browser cdda music_playlist music_decode
 ifeq ($(findstring emcc,$(CC)),)
 GAME_MAIN_UNITS += music_source

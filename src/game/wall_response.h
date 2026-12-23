@@ -36,6 +36,10 @@ typedef struct {
  * racers. */
 void ship_wall_hit(Ship *ship, const TrackFace *face, int32_t spin, int32_t distance, VECTOR position,
                    const ShipWallResponse *);
+/* COLLIDE's own mode, because retail's mode 0 has no response: WipEout 1's mirrored velocity at half
+ * speed, with a constant push off the wall. */
+enum { SHIP_WALL_REBOUND = 4 };
+void ship_wall_rebound(Ship *ship, const TrackFace *face, int32_t spin, int32_t turn, bool substepped);
 /* 800eb158: a wall scrape. strength = -distance, clamped to 50..150 only in
  * mode 2, where velocity gains normal * 2 * strength / 80 in x and z and
  * (normal.y >> 1) * strength / 320 in y, position gains velocity >> 6, and

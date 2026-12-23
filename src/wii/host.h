@@ -14,6 +14,7 @@ typedef struct {
     LinkOriginal original;      /* only the present ones are given to G */
     uint32_t language;          /* 0 asks at the start; otherwise retail language index + 1 */
     bool music, skip_movies;
+    LinkWiiOptions wii;
 } HostOptions;
 
 typedef struct {

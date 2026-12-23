@@ -1,5 +1,6 @@
 /* Retail main 80116128. Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "game_main.h"
+#include "cheats.h"
 #include "cpu_profile.h"
 #include "asset.h"
 #include "cd_audio.h"
@@ -564,6 +565,7 @@ void ship_game_frontend_open(ShipGame *game)
     ship_controller_install(&game->controller, (game->port_settings.values.flags & LINK_SETTINGS_ENABLED) != 0);
 
     ship_frontend_state_reset(&player_profile, &frontend_code_state, (uint8_t *)&race_cheat_flags);
+    ship_cheats_apply(game);
     ship_frontend_card_events_open(game->frontend.cards.software, game->frontend.cards.hardware);
     /* 800df694 with retail's five (slot, mode) pairs: names 80175ae4 and
      * times 80175824 from the data section; only slot -1 writes. */

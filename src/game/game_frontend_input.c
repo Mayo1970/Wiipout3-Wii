@@ -1,5 +1,6 @@
 /* Retail MainFeLoop navigation. Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "game_main.h"
+#include "cheats.h"
 #include "game_state.h"
 #include "frontend_race.h"
 #include "asset.h"
@@ -27,7 +28,7 @@ static void frontend_destinations(ShipGame *game)
     ShipFrontendRuntime *front = &game->frontend;
     ShipFrontendMenuPage *pages = front->pages;
     const uint8_t role = race_link_mode;
-    const bool extra = ((const uint8_t *)&race_cheat_flags)[2] != 0;
+    const bool extra = ship_cheats_mirror(game);
     if (front->screen == 20 && ship_asset_u16(pages[20].title + 0x44) != 11) {
         int16_t back = pages[3].selected == 6 ? 39 : 3;
         if (role < 2) back = role == 1 ? 41 : 40;
@@ -549,6 +550,8 @@ void ship_game_frontend_input(ShipGame *game)
                     front->replay_state = 0;
                 }
             }
+        } else if (action == SHIP_SETTINGS_PLAY_MOVIES) {
+            frontend_movie_cheat(game);
         } else if (action == SHIP_SETTINGS_RECORDS || action == SHIP_SETTINGS_LOAD_SAVE) {
             front->screen = action == SHIP_SETTINGS_RECORDS ? 27 : 20;
             ShipFrontendMenuPage *next = &pages[front->screen];

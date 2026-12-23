@@ -1,90 +1,26 @@
-# Wii memory budget (WP3-11)
+# Wii memory budget
 
-The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 64 MB and holds bulk data. The linker script `src/wii/wiipout3.ld` moves the largest statics into MEM2 at 0x90002000. `main()` zeroes that range.
+The Wii has two main memory areas. MEM1 is 24 MB and holds the program. MEM2 is 64 MB and holds bulk data. In Dolphin, the lowest free space measured is **1134 KB in MEM1**, at 60 Hz, and **2655 KB in MEM2**. PAL 576i leaves 360 KB less in MEM1. This page says where to put new data and how to measure what it costs.
 
-## Method
+KB here is 1024 bytes, as in the log, and MB is 1024 KB.
 
-`src/wii/mem_report.c` prints one line per phase. Free MEM1 is `Arena1Hi - Arena1Lo` plus malloc's free bytes. The sbrk heap grows MEM1 only, because `MALLOC_MEM2` stays 0. Heap in use is the sbrk bump (`Arena1Lo - __Arena1Lo`) minus `fordblks`. `mallinfo()` `arena` and `uordblks` grew past MEM1 on device, so they are not used. The G stack is painted with 0xA5 in `spawn()`. Its used part counts from the low end.
+## How much is free
 
-## Items
+MEM1 free falls during a race and is lowest at or near the finish. These are full one-player races in Dolphin with 12 ships, at 60 Hz, with the profile build:
 
-| Item | Source | Size | Where | Hot or bulk | Why |
-| --- | --- | --- | --- | --- | --- |
-| G game state | `game` (`ShipGame`), `src/game/machine_main.c` | 6.79 MiB (7118256 B) | MEM2 | Hot, kept in MEM2 | Moving it to MEM1 left 52 KB free at the menu. Below the 4 MB rule. |
-| VRAM target | `vram`, `src/gpu.c` | 1.00 MiB (1048576 B) | MEM1 | Hot | The software rasteriser writes here every frame. |
-| VRAM colour shadow | `vram_hi`, `src/gpu.c` | 1.50 MiB (1572864 B) | MEM2 | Bulk by size | RGB copy of VRAM. Written on every VRAM store and read by the pixel path. Kept in MEM2 to save MEM1. |
-| VRAM fifo | `fifo`, `src/gpu.c` | 128 B | MEM2 | Hot, tiny | Too small to matter. Left with the other GPU statics. |
-| SPU RAM | `ram`, `src/spu.c` | 0.50 MiB (524288 B) | MEM2 | Bulk | Sound RAM image. |
-| SPU ring | `ring`, `src/spu.c` | 64 KiB (65536 B) | MEM1 | Hot | Per-frame audio ring. Small. |
-| SPU write log | `spu_writes`, `src/game/machine_main.c` | 0.50 MiB (524288 B) | MEM2 | Bulk | Per-frame SPU writes for the host. |
-| Scene mesh cache | `sent_meshes`, `src/game/scene_record.c` | 6.79 MiB (7114752 B) | MEM2 | Bulk | Asset cache of meshes already sent. |
-| Scene VRAM mirror | `mirror`, `src/game/scene_record.c` | 1.00 MiB (1048576 B) | MEM2 | Bulk | Scene cache: VRAM copy kept for the scene protocol. |
-| Scene point revisions | `ship_scene_point_revision`, `src/game/scene_record.c` | 256 KiB (262144 B) | MEM2 | Bulk | Asset cache. |
-| Semantic write buffer | `sn`, `src/game/semantic_native.c` | 1.00 MiB (1048620 B) | MEM2 | Bulk | Semantic output buffer. |
-| Semantic owner rows | `owners`, `src/game/semantic_native.c` | 360 KiB (368640 B) | MEM2 | Bulk | Per-owner table rows. |
-| MDEC fifo | `fifo`, `src/game/mdec.c` | 1.00 MiB (1048576 B) | MEM2 | Bulk | Movie decode input. |
-| Sector fifo | `fifo`, `src/game/str.c` | 128 KiB (131328 B) | MEM2 | Bulk | Stream sector queue. |
-| Stream audio ring | `audio`, `src/game/str.c` | 512 KiB (524288 B) | MEM2 | Bulk | CD-XA audio ring for movies. |
-| Race packets | `packets` (8), `src/game/game_race_loop.c` | 256 KiB (262144 B) | MEM2 | Bulk | Draw packet buffer. |
-| Output list packets | `packets` (1), `src/game/output_list_render.c` | 32 KiB (33020 B) | MEM2 | Bulk | Draw packet buffer. |
-| GX GPU pool | taken from the MEM2 arena at G's first GX draw, `src/wii/gpu_gx.c` | 12.00 MiB (12582912 B) | MEM2 | Bulk | EFB write-back copy and staging buffer (1.29 MiB each), TLUT ring, texture pages (WP3-16). |
-| Scene heap | `heap`, `src/wii/mem2.c` | 14.00 MiB (14680064 B) | MEM2 | Bulk | The host's copy of the race scene that Classic draws (WP3-30). |
-| Classic VRAM and its shadow | `vram`, `vram_hi`, `src/gpu.c` built as `classic_raster.o` | 1.00 MiB + 1.50 MiB | MEM1, MEM2 | Hot, bulk | Classic has its own PS1 VRAM (WP3-30). |
-| Music ring | `music_ring`, `src/wii/music_stream.c` | 512 KiB (524288 B) | MEM2 | Bulk | FLAC frames that the decoder worker fills and G reads (WP3-20). The 4 KiB decode block is in MEM1. |
-| Music worker stack | `worker_stack`, `src/wii/music_stream.c` | 128 KiB (131072 B) | MEM2 | Bulk | LWP decoder thread at priority 72; dr_flac's open keeps a 66 KB struct on it (WP3-20). |
-| Memory card images | `card_images`, `card_copy`, `src/wii/file_writer.c` | 384 KiB (393216 B) | MEM2 | Bulk | Both cards, and the copy that the save thread writes (WP3-31). |
-| Trial file | `trial_file`, `src/wii/file_writer.c` | 1.00 MiB (1048576 B) | MEM2 | Bulk | A finished Time Trial until the save thread has written it. Holds about 11 minutes of race (WP3-31). |
-| Save thread stack | `writer_stack`, `src/wii/file_writer.c` | 32 KiB (32768 B) | MEM2 | Bulk | LWP thread at priority 48, below the game (WP3-31). |
-| Sound output ring | `ring`, `src/wii/audio_out.c` | 32 KiB (32768 B) | MEM1 | Hot | 8192 stereo frames, read by ASND in 1024-frame blocks (WP3-20). |
-| G thread stack | `memalign` in `spawn()`, `src/wii/main.c` | 256 KiB (262144 B) | MEM1 heap | Hot | Stack for G. Measured use: 26 KB. |
-| libogc main stack | `s_mainStack`, libogc | 128 KiB (131072 B) | MEM1 | Hot | Main thread stack. |
-| libogc exception stack | `s_excptStack`, libogc | 16 KiB (16384 B) | MEM1 | Hot | Exception handler stack. |
+| Track | Lowest MEM1 free |
+|---|---|
+| Altima VII | 1134 KB |
+| Arridos IV | 1262 KB |
+| Porto Kora | 1291 KB |
+| Terminal | 1317 KB |
+| Gare d'Europa | 1815 KB |
 
-## Totals
+The first four are the tightest tracks, measured on builds of 2026-12-20. Gare d'Europa's figure comes from a later build of that day, which left 30 KB less MEM1 free there than the earlier ones. A longer race could leave less, and was not measured.
 
-- MEM1 static image (text, rodata, eh_frame, data, sdata, sbss, bss): 3.98 MiB (4175304 B). Built from the map.
-- MEM1 arena after the statics: 19.98 MiB (20951872 B). The heap and the free space share it.
-- MEM2 statics (`.mem2`): 20.58 MiB (21581920 B).
+PAL 576i leaves less. Each track measured in both modes on one build had 360 KB less than at 60 Hz. Only Gare d'Europa was measured to the finish with 12 ships on PAL: 1485 KB, on a build that left 1845 KB at 60 Hz. If Altima VII also loses 360 KB, it has about 774 KB on PAL. That is an estimate, not a measurement.
 
-## Measured (Dolphin, `tests/demos/race1.dmo`)
-
-```
-WIIPOUT3: G stack at 0x80aa1160, 256 KB
-WIIPOUT3: G started
-WIIPOUT3: mem start MEM1 free 7869 KB (peak low 7869 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 12591 KB G stack used 16 KB
-WIIPOUT3: menu at frame 389
-WIIPOUT3: mem menu MEM1 free 6595 KB (peak low 6097 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 13865 KB G stack used 26 KB
-WIIPOUT3: race started at frame 485
-WIIPOUT3: mem race MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 14555 KB G stack used 26 KB
-WIIPOUT3: mem race+1200 MEM1 free 5904 KB (peak low 5904 KB) MEM2 free 33983 KB (peak low 33983 KB) heap 14555 KB G stack used 26 KB
-```
-
-MEM1 free stays above 4 MB at every phase. The lowest point was 5904 KB, in the race.
-
-WP3-16 run (same demo, GX path): MEM1 peak low 3973 KB at the race (3998 KB with `WII_GX=0`), MEM2 free 21695 KB. MEM1 is now under the 4 MB rule in both builds, so the drop came before this task. The WP3-14 present buffers (1 MB picture texture, 256 KB FIFO) are most of it. The GX pool is in MEM2.
-
-The loader's lowmem MEM2 bounds override the linker's `__Arena2Lo`. Without a fix, the MEM2 arena starts under the MEM2 statics and reads 55 MB free. `main()` moves `Arena2Lo` to `__wii_mem2_end` at boot. MEM2 free is then 33983 KB: from the statics' end to the arena top, less the IOS buffers.
-
-## WP3-30 run
-
-Gare d'Europa, a full race with the profile build. The link's 4 MB ring is gone, and the scene heap is new.
-
-| Phase | MEM1 free, 60 Hz | MEM1 free, PAL 576i | MEM2 free |
-|---|---|---|---|
-| start | 9791 KB | 9431 KB | 16735 KB |
-| race | 8122 KB | 7762 KB | 4447 KB |
-| race+1200 | 2796 KB | 2436 KB | 4447 KB |
-| finish | 1845 KB | 1485 KB | 4447 KB |
-
-MEM1 free goes down to 1485 KB on PAL 576i, below the old 4 MB rule. A race longer than these was not measured. The MEM2 numbers include the profile rows, which the normal build does not have.
-
-## WP3-31 run
-
-Same race as WP3-30, 60 Hz, profile build. The save buffers take 1.4 MB of MEM2. At the finish, MEM1 free is 1836 KB and MEM2 free is 2655 KB.
-
-## WP3-33 run, two players
-
-Full races with the profile build, 4 ships. The horizontal and the vertical split give the same numbers.
+Two players race with 4 ships, and leave more:
 
 | Track | MEM1 free at the finish, 60 Hz | MEM1 free at the finish, PAL 576i |
 |---|---|---|
@@ -93,12 +29,98 @@ Full races with the profile build, 4 ships. The horizontal and the vertical spli
 | Porto Kora | 2599 KB | 2239 KB |
 | Stanza Inter | 2378 KB | 2018 KB |
 
-MEM2 free is 2655 KB. One player with 12 ships leaves less at 60 Hz: 1815 KB on Gare d'Europa and 2053 KB on Sagarmatha.
+The horizontal and the vertical split give the same numbers.
 
-## Earlier run with `game` in MEM1 (rejected)
+MEM2 free is 2655 KB in the profile build and 3711 KB in the normal build, for one or two players. The difference is `profile_rows`, which only the profile build has.
 
-With `game` in MEM1, MEM1 free fell to 52 KB at the menu. The rule kept `game` in MEM2.
+## Where to put new data
 
-## WP3-20 run
+- **A small static** needs nothing: it goes to MEM1.
+- **A large static** goes to MEM2. Add its section, `.bss.NAME`, to `.mem2` in [`wiipout3.ld`](../../src/wii/wiipout3.ld). For a static inside a function, use `.bss.NAME.*`, as `packets` does. The pattern takes every static of that name, in any file. The static must start as zero: the DOL doesn't load MEM2, and `main()` zeroes this range.
+- **`malloc`** takes MEM1.
+- **The host thread's large buffers**, such as the race scene, go to a fixed 14 MB heap in MEM2, through [`mem2.h`](../../src/wii/mem2.h). Only the host thread may use it. It returns `NULL` when it is full. To send a whole file's `malloc` calls there, build it with the flags that `scene.o` has in [`build.mk`](../../src/wii/build.mk).
 
-With sound and music, race1.dmo has a MEM1 peak low of 3424 KB on PAL 576i and 3664 KB on NTSC 480i. MEM2 free is 21055 KB. The FLAC decoder takes about 100 KB of the MEM1 heap.
+## Measure a change
+
+Measure before and after the change, with the same video mode and track. `tools/profile.sh` builds the profile build and plays the same autopilot race each time. It needs Docker, Python and the game data: see [PROFILE.md](PROFILE.md).
+
+1. Run a tight track, in a POSIX shell such as Git Bash:
+
+   ```sh
+   PROFILE_VIDEO=eurgb60 sh tools/profile.sh altima-vii
+   ```
+
+2. Read the memory lines in the log. The next run with the same track and video mode replaces it, so keep a copy.
+
+   ```sh
+   grep -a 'WIIPOUT3: mem' build/profile-60/altima-vii.log
+   ```
+
+   For PAL 576i, leave out `PROFILE_VIDEO`. The log is then in `build/profile/`.
+
+3. Compare the `peak low` values in the `finish` line with those from before the change.
+
+Each phase prints one line:
+
+```
+WIIPOUT3: mem PHASE MEM1 free N KB (peak low N KB) MEM2 free N KB (peak low N KB) heap N KB G stack used N KB
+```
+
+- The phases are `start`, `menu` (the first menu), `race` (each race start), `race+1200` (1200 game frames after the first race starts), `finish` (the race ends) and `end` (the game stops). Only the profile build prints `finish`.
+- `peak low` is the lowest free space sampled so far.
+- `MEM1 free` adds the space that the heap hasn't reached to the free bytes inside it, so one allocation of that size can still fail.
+- `MEM2 free` is what no static, pool or heap has taken. At `start` it still includes the 12 MB that the GX pool takes later, so use the lines from `race` on. It doesn't show how full the 14 MB heap is.
+- `heap` is the `malloc` memory in use, all in MEM1.
+- `G stack used` is the most that the G thread's 256 KB stack has used so far.
+
+On a Wii, use a build with `WII_DEBUG=1`. It writes the same lines to `apps/wiipout3/wiipout3.log`, on the drive that has the game data. It prints no `finish` line. After the race, press HOME to leave the game, then read `peak low` in the `end` line.
+
+For the size of each static, read the linker map next to the DOL, such as `build/wii/wiipout3.elf.map`. In the build of 2026-12-21, the program and its statics take 4.8 MB of MEM1, and the MEM2 statics take 24.1 MB.
+
+## What is in MEM1
+
+These are the larger statics and the known heap items. Most of the MEM1 heap is not listed: `heap` in the log gives its total.
+
+| Item | Source | Size | Notes |
+|---|---|---|---|
+| G game stack | `src/game/game_stack.c` | 4 MB | From the heap. G's game code runs on it. How much it uses is not measured. |
+| G's VRAM | `vram`, `src/gpu.c` | 1 MB | With GX, it gets drawn pixels only when the CPU needs them: see [GX_GPU.md](GX_GPU.md). |
+| G thread stack | `spawn()`, `src/wii/main.c` | 256 KB | From the heap. 26 KB used in every race measured. |
+| Bluetooth packet pool | `memb_mem_pool_pbufs`, libogc's `libbte` | 201 KB | |
+| Decoded scene | `scene`, `src/wii/scene_view.c` | 150 KB | Its large parts are in the 14 MB heap. |
+| libogc main stack | `s_mainStack`, libogc | 128 KB | |
+| FLAC decoder | dr_flac, `src/wii/music_stream.c` | about 100 KB | From the heap. |
+| Draw queues | `draws`, `src/gpu.c` | 2 x 70 KB | One for G and one for Classic. |
+| SPU ring | `ring`, `src/spu.c` | 64 KB | Audio for each frame. |
+| Sound output ring | `ring`, `src/wii/audio_out.c` | 32 KB | 8192 stereo frames. |
+| libogc exception stack | `s_excptStack`, libogc | 16 KB | |
+
+## What is in MEM2
+
+| Item | Source | Size | Notes |
+|---|---|---|---|
+| Host heap | `heap`, `src/wii/mem2.c` | 14 MB | The host's copy of the race scene, with Classic's 1 MB VRAM. Also the window's two 1 MB picture textures and the menu text. |
+| GX GPU pool | `src/wii/gpu_gx.c` | 12 MB | Taken at the first GX draw. Four held copies and a staging buffer (660 KB each), a 128 KB TLUT ring, and texture pages. |
+| G game state | `game`, `src/game/machine_main.c` | 6.79 MB | When it was in MEM1, only 52 KB of MEM1 was free at the menu. |
+| Scene mesh cache | `sent_meshes`, `src/game/scene_record.c` | 6.79 MB | |
+| G's VRAM colour shadow | `vram_hi`, `src/gpu.c` | 1.5 MB | 24-bit copy of VRAM, used only with the `COLOUR_TRUE` setting. |
+| Classic's VRAM colour shadow | `vram_hi`, `src/gpu.c` built as `classic_raster.o` | 1.5 MB | As above, for Classic. |
+| Scene VRAM mirror | `mirror`, `src/game/scene_record.c` | 1 MB | VRAM copy for the scene protocol. |
+| Semantic write buffer | `sn`, `src/game/semantic_native.c` | 1 MB | |
+| MDEC fifo | `fifo`, `src/game/mdec.c` | 1 MB | Movie decoder input. |
+| Trial file | `trial_file`, `src/wii/file_writer.c` | 1 MB | A finished Time Trial until the save thread has written it. Holds about 11 minutes of race. |
+| SPU RAM | `ram`, `src/spu.c` | 512 KB | |
+| SPU write log | `spu_writes`, `src/game/machine_main.c` | 512 KB | Each frame's SPU writes, for the host. |
+| Stream audio ring | `audio`, `src/game/str.c` | 512 KB | CD-XA audio for movies. |
+| Music ring | `music_ring`, `src/wii/music_stream.c` | 512 KB | Decoded music that the worker writes and G reads. |
+| Memory card images | `card_images`, `card_copy`, `src/wii/file_writer.c` | 384 KB | Both cards, and the copy that the save thread writes. |
+| Semantic owner rows | `owners`, `src/game/semantic_native.c` | 360 KB | |
+| Scene point revisions | `ship_scene_point_revision`, `src/game/scene_record.c` | 256 KB | |
+| Race packets | `packets`, `src/game/game_race_loop.c` | 256 KB | Draw packets. |
+| Sector fifo | `fifo`, `src/game/str.c` | 128 KB | |
+| Music worker stack | `worker_stack`, `src/wii/music_stream.c` | 128 KB | dr_flac's open keeps a 66 KB struct on it. |
+| Output list packets | `packets`, `src/game/output_list_render.c` | 32 KB | Draw packets. |
+| Movie sound fifo | `fifo`, `src/wii/movie_sound.c` | 32 KB | |
+| Save thread stack | `writer_stack`, `src/wii/file_writer.c` | 32 KB | |
+| GPU command fifo | `fifo`, `src/gpu.c` | 2 x 128 bytes | Here only because the `.bss.fifo` pattern takes it. |
+| Profile rows | `profile_rows`, `src/wii/profile.c` | 1056 KB | Profile build only. |

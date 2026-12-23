@@ -38,6 +38,22 @@ static const struct { const char *key; uint8_t min, max; } keys[LINK_ORIGINAL_VA
     [LINK_ORIGINAL_OFFSET_Y] = {"screen-y", 2, 34},
 };
 
+static const char *const cheat_keys[LINK_CHEATS] = {
+    [LINK_CHEAT_NOFEAR] = "cheat-invulnerability",
+    [LINK_CHEAT_NOPAIN] = "cheat-hyperthrust",
+    [LINK_CHEAT_UNLIMIT] = "cheat-weapons",
+    [LINK_CHEAT_AXCEL] = "cheat-speed-ups",
+    [LINK_CHEAT_DROIDS] = "cheat-droids",
+    [LINK_CHEAT_COLLIDE] = "cheat-collisions",
+    [LINK_CHEAT_ALLTRACK] = "cheat-circuits",
+    [LINK_CHEAT_PROTO] = "cheat-prototypes",
+    [LINK_CHEAT_PHANTOM] = "cheat-phantom",
+    [LINK_CHEAT_ALLTNT] = "cheat-tournaments",
+    [LINK_CHEAT_ALLCNG] = "cheat-challenges",
+    [LINK_CHEAT_CRAFTS] = "cheat-teams",
+    [LINK_CHEAT_MIRROR] = "cheat-mirror",
+};
+
 static bool set_buttons(unsigned player, const char *text)
 {
     unsigned b[8];
@@ -74,6 +90,27 @@ static bool set_option(const char *key, const char *value)
     if (!strcmp(key, "music") || !strcmp(key, "skip-movies")) {
         *(*key == 'm' ? &options.music : &options.skip_movies) = n != 0;
         return n <= 1;
+    }
+    for (unsigned player = 0; player < 2; player++) {
+        char name[32];
+        snprintf(name, sizeof name, "player-%u-deadzone", player + 1);
+        if (!strcmp(key, name)) {
+            if (n > LINK_DEAD_ZONE_MAX) return false;
+            options.wii.dead_zone[player] = (uint8_t)n;
+            return true;
+        }
+        snprintf(name, sizeof name, "player-%u-camera", player + 1);
+        if (!strcmp(key, name)) {
+            if (n > 1) return false;
+            options.wii.camera[player] = (uint8_t)n;
+            return true;
+        }
+    }
+    for (unsigned cheat = 0; cheat < LINK_CHEATS; cheat++) {
+        if (strcmp(key, cheat_keys[cheat])) continue;
+        if (n > 1) return false;
+        options.wii.cheats = (uint16_t)((options.wii.cheats & ~(1u << cheat)) | (unsigned)n << cheat);
+        return true;
     }
     for (unsigned field = 0; field < LINK_ORIGINAL_VALUES; field++) {
         if (strcmp(key, keys[field].key)) continue;
@@ -126,6 +163,11 @@ static void write_settings(FILE *f)
         for (unsigned row = 0; row < 8; row++) fprintf(f, " %04x", options.original.buttons[player][row]);
         fputc('\n', f);
     }
+    for (unsigned player = 0; player < 2; player++)
+        fprintf(f, "player-%u-deadzone = %u\nplayer-%u-camera = %u\n", player + 1, options.wii.dead_zone[player],
+                player + 1, options.wii.camera[player]);
+    for (unsigned cheat = 0; cheat < LINK_CHEATS; cheat++)
+        if (options.wii.cheats & (1u << cheat)) fprintf(f, "%s = 1\n", cheat_keys[cheat]);
 }
 
 static bool make_folder(const char *path)
@@ -158,7 +200,8 @@ static bool prepare_card(unsigned slot, const char *path)
 void saves_open(const char *drive)
 {
     /* Stereo until the player picks mono, as the desktop's default; G itself boots with retail's mono. */
-    options = (HostOptions){.original.present = 1u << LINK_ORIGINAL_MONO, .music = true};
+    options = (HostOptions){.original.present = 1u << LINK_ORIGINAL_MONO, .music = true,
+                            .wii = {.dead_zone = {LINK_DEAD_ZONE_DEFAULT, LINK_DEAD_ZONE_DEFAULT}, .camera = {1, 1}}};
     snprintf(settings_path, sizeof settings_path, "%s:/apps/wiipout3/wiipout3.cfg", drive);
     ship_file_recover(settings_path);
     load_settings();
@@ -197,7 +240,7 @@ static void queue_settings(void)
 {
     if (!settle) return;
     settle = 0;
-    char text[1024];
+    char text[2048];
     FILE *f = fmemopen(text, sizeof text, "w");
     if (!f) return;
     write_settings(f);

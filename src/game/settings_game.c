@@ -1,6 +1,7 @@
 /* Retail GAME and digital button setup (800caaa0, 800cce40, 800cade0).
  * Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "settings_game.h"
+#include "cheats.h"
 #include "game_state.h"
 #include "progression.h"
 #include "wipe/pad.h"
@@ -46,14 +47,13 @@ const char *ship_settings_game_value(const ShipGame *game, ShipGameOption option
 
 bool ship_settings_game_available(const ShipGame *game, ShipGameOption option, bool paused)
 {
-    (void)game;
     if (paused) return false;
     switch (option) {
     case SHIP_GAME_OPTION_VIEW: return true;
     case SHIP_GAME_OPTION_OPPONENTS:
     case SHIP_GAME_OPTION_WEAPONS:
     case SHIP_GAME_OPTION_CHECKPOINTS: return race_link_mode != 1;
-    case SHIP_GAME_OPTION_FLIP_TRACKS: return race_link_mode != 1 && race_cheat_flags.unlock_cheats[0];
+    case SHIP_GAME_OPTION_FLIP_TRACKS: return race_link_mode != 1 && ship_cheats_mirror(game);
     default: return false;
     }
 }

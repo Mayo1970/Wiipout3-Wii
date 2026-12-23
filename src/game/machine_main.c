@@ -1304,6 +1304,8 @@ int machine_g_main(int argc, char **argv, const MachineLink *link)
         settings->adapter_edit = LINK_ADAPTER_NONE;
         if (R_VSYNC_REQUIRED) settings->values.flags &= ~LINK_SETTINGS_R_VSYNC_OFF;
         settings->changed = false;
+        settings->wii = ask.wii;
+        settings->wii_changed = false;
         settings->key_label = ask.key_label;
         settings->key_command = 0;
         settings->update = ask.update;
@@ -1352,10 +1354,18 @@ int machine_g_main(int argc, char **argv, const MachineLink *link)
             fprintf(stderr, "[G] port 1 input without a second pad\n");
             abort();
         }
+        uint32_t axes[2];
+        for (unsigned p = 0; p < 2; ++p) {
+            axes[p] = controllers->axes[p];
+            const bool look = ask.wii.present && ask.wii.camera[p] && axes[p];
+            game.camera_stick[p][0] = look ? (int)(axes[p] & 0xff) - 128 : 0;
+            game.camera_stick[p][1] = look ? (int)(axes[p] >> 8 & 0xff) - 128 : 0;
+            if (look) axes[p] = (axes[p] & 0xffff0000u) | 0x8080u;
+        }
         ship_psyz_pad_input(0, !(ask.dev & DEV_UNPLUG(0)), (uint16_t)ask.pad,
-                           controllers->axes[0], (uint16_t)controllers->airbrakes, (controllers->rumble & 1) != 0);
+                           axes[0], (uint16_t)controllers->airbrakes, (controllers->rumble & 1) != 0);
         ship_psyz_pad_input(1, second_pad && !(ask.dev & DEV_UNPLUG(1)), (uint16_t)(ask.pad >> 16),
-                           controllers->axes[1], (uint16_t)(controllers->airbrakes >> 16), (controllers->rumble & 2) != 0);
+                           axes[1], (uint16_t)(controllers->airbrakes >> 16), (controllers->rumble & 2) != 0);
         spu_write_count = spu_uploads = 0;
         spu_writes_lost = false;
         ShipCpuPhase before_audio = ship_cpu_enter(SHIP_CPU_AUDIO);
@@ -1415,6 +1425,7 @@ int machine_g_main(int argc, char **argv, const MachineLink *link)
             .loading = game.frame.shown_loading,
             .game_flags = game.frontend.quit == SHIP_FRONTEND_EXIT ? LINK_GAME_EXIT : 0,
             .settings = settings->changed ? settings->values : (LinkSettings){0},
+            .wii = settings->wii_changed ? settings->wii : (LinkWiiOptions){0},
             .adapter_edit = settings->adapter_edit,
             .input_command = settings->input_command,
             .pid = (uint32_t)getpid(), .snapshot = (uint32_t)snapshot, /* dev: */

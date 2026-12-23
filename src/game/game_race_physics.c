@@ -362,6 +362,81 @@ static void race_camera_trackside(ShipGame *game, Racer *racer, ShipMotionStep s
     if (update.rotation) r->trackside_cameras |= 1u << racer->ship_index;
 }
 
+typedef void (*RaceCamera)(ViewCamera *, Racer *);
+enum { LOOK_TURN = 1024, LOOK_RAISE = 340 }; /* 90 and 30 degrees */
+
+/* The local player who drives this racer now, or -1. */
+static int race_look_port(const ShipGame *game, const Racer *racer)
+{
+    if (game->race.playback_mode != 1 || game->frontend_result) return -1;
+    const int32_t index = (int32_t)(racer - race_racers);
+    return index == race_primary_racer_index ? 0 : race_split_screen && index == race_secondary_racer_index ? 1 : -1;
+}
+
+/* Turns the finished camera by the player's stick. The handlers build it again from the ship on each
+ * update, so nothing accumulates, and the race itself never reads it. */
+static void race_camera_look(ShipGame *game, Racer *racer)
+{
+    const int port = race_look_port(game, racer);
+    if (port < 0) return;
+    const float *look = game->camera_look[port];
+    if (look[0] == 0 && look[1] == 0) return;
+    const RaceCamera handler = (RaceCamera)racer->f39c;
+    const bool outside = handler == (RaceCamera)(void (*)(void))ship_camera_player ||
+                         handler == (RaceCamera)(void (*)(void))ship_camera_chase;
+    const bool inside = handler == (RaceCamera)(void (*)(void))ship_camera_attached ||
+                        handler == (RaceCamera)(void (*)(void))ship_camera_alternate;
+    if (!outside && !inside) return;
+    ViewCamera *camera = racer->camera;
+    TransformObject *t = (TransformObject *)camera->object->rotation;
+    const int turn = (int)(look[0] * LOOK_TURN), raise = (int)(look[1] * LOOK_RAISE);
+    const float st = (float)rsin(turn) / 4096, ct = (float)rcos(turn) / 4096;
+    const float sr = (float)rsin(raise) / 4096, cr = (float)rcos(raise) / 4096;
+    if (outside) {
+        /* Around the ship: the camera keeps its distance and its aim. The view object holds a negated position. */
+        const Ship *ship = &race_ships[racer->ship_index];
+        const float x = (float)(-camera->object->x - ship->pos.vx), z = (float)(-camera->object->z - ship->pos.vz);
+        const float height = (float)(ship->pos.vy + camera->object->y), ground = sqrtf(x * x + z * z);
+        const float scale = ground > 1 ? (ground * cr - height * sr) / ground : 1;
+        ship_view_position(camera->object, -(ship->pos.vx + (int32_t)((x * ct + z * st) * scale)),
+                           (int32_t)(height * cr + ground * sr) - ship->pos.vy,
+                           -(ship->pos.vz + (int32_t)((z * ct - x * st) * scale)));
+        camera->rot[0] = (int16_t)(camera->rot[0] + turn);
+        camera->rot[1] = (int16_t)(camera->rot[1] + raise);
+        ship_transform_camera_rotation(t, camera->rot[1], camera->rot[0], 0);
+        return;
+    }
+    /* From the cockpit: around the ship's own axes, so a banked track stays level. */
+    int16_t *const right[3] = {&t->local_m00, &t->local_m01, &t->local_m02};
+    int16_t *const down[3] = {&t->local_m10, &t->local_m11, &t->local_m12};
+    int16_t *const ahead[3] = {&t->local_m20, &t->local_m21, &t->local_m22};
+    for (unsigned k = 0; k < 3; ++k) {
+        const float r = *right[k], d = *down[k], a = ct * *ahead[k] + st * r;
+        *right[k] = (int16_t)(ct * r - st * *ahead[k]);
+        *ahead[k] = (int16_t)(cr * a - sr * d);
+        *down[k] = (int16_t)(cr * d + sr * a);
+    }
+    t->transform_dirty = 1;
+    camera->rot[0] = (int16_t)(camera->rot[0] + turn);
+    camera->rot[1] = (int16_t)(camera->rot[1] - raise);
+}
+
+static void race_camera_ease(ShipGame *game, const Racer *racer)
+{
+    const int port = race_look_port(game, racer);
+    if (port < 0) return;
+    const RaceCamera handler = (RaceCamera)racer->f39c;
+    const bool reset = handler == (RaceCamera)(void (*)(void))ship_camera_countdown ||
+                       handler == (RaceCamera)(void (*)(void))ship_camera_reverse;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        const int stick = axis ? -game->camera_stick[port][1] : game->camera_stick[port][0];
+        const float want = reset ? 0 : stick > 127 ? 1 : (float)stick / 127;
+        float *look = &game->camera_look[port][axis];
+        *look = reset ? 0 : *look + (want - *look) * 0.25f;
+        if (want == 0 && fabsf(*look) < 0.002f) *look = 0;
+    }
+}
+
 static void race_camera(ShipGame *game, Racer *racer)
 {
     ShipGameRace *r = &game->race;
@@ -395,6 +470,8 @@ static void race_camera(ShipGame *game, Racer *racer)
         fprintf(stderr, "[G] unported race camera handler\n");
         abort();
     }
+    race_camera_ease(game, racer);
+    race_camera_look(game, racer);
 }
 
 static void race_streak_camera(ShipGame *game, ShipEffectUpdate *update)
@@ -607,6 +684,7 @@ static void race_substep_camera(ShipGame *game, Racer *racer, ShipMotionStep ste
         ship_camera_alternate_step(racer->camera, racer, race_ships, &race_camera_tracking, &game->gte, step);
     else if (handler == (void (*)(ViewCamera *, Racer *))(void (*)(void))ship_camera_chase)
         ship_camera_chase_step(racer->camera, racer, race_ships, game->frontend_result, 200, &game->gte, step);
+    race_camera_look(game, racer);
 }
 
 /* Nearest-centre distance difference between two sections, as the section

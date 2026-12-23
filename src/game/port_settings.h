@@ -19,11 +19,13 @@ typedef enum {
     SHIP_SETTINGS_BIND_PAD_1, SHIP_SETTINGS_BIND_PAD_2, SHIP_SETTINGS_BIND_AXIS_1, SHIP_SETTINGS_BIND_AXIS_2,
     /* LINK_INPUT_MAPPINGS: in LINK_MAP_* order. */
     SHIP_SETTINGS_MAP_1, SHIP_SETTINGS_MAP_2, SHIP_SETTINGS_HOTKEYS, SHIP_SETTINGS_MENU_CONTROLS,
+    SHIP_SETTINGS_CHEATS,
 } ShipSettingsPage;
 _Static_assert(SHIP_SETTINGS_MAP_1 + LINK_MAP_MENU == SHIP_SETTINGS_MENU_CONTROLS, "mapping pages follow LINK_MAP_*");
 
 typedef enum {
     SHIP_SETTINGS_STAY, SHIP_SETTINGS_BACK, SHIP_SETTINGS_RECORDS, SHIP_SETTINGS_LOAD_SAVE,
+    SHIP_SETTINGS_PLAY_MOVIES, /* play them and stay on the page */
     SHIP_SETTINGS_NAME_MOVIES, /* return from the editor and play the frontend movies */
 } ShipSettingsAction;
 
@@ -39,6 +41,8 @@ typedef struct {
     int32_t update;
     LinkInputCommand input_command;
     uint8_t music_source_status;
+    LinkWiiOptions wii;
+    bool wii_changed;
     LinkMusicPicker music_picker;
     uint8_t music_picker_revision;   /* the list and focus the marquee has run on */
     uint32_t music_picker_selected;
@@ -61,7 +65,7 @@ typedef struct {
 
 static inline const char *ship_settings_controls_title(const ShipPortSettings *settings)
 {
-    return settings->values.input_devices & LINK_INPUT_CONTROL_SETUP ? "CONTROL SETUP" : "CONTROLLERS";
+    return settings->wii.present || settings->values.input_devices & LINK_INPUT_CONTROL_SETUP ? "CONTROL SETUP" : "CONTROLLERS";
 }
 
 static inline bool ship_settings_name_editor(const ShipPortSettings *settings, ShipSettingsPage page)

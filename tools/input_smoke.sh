@@ -208,7 +208,10 @@ container() {
 	Classic/Left Stick/Down = \`Pipe/0/more:Axis MAIN Y -\`
 	Classic/Left Stick/Left = \`Pipe/0/more:Axis MAIN X -\`
 	Classic/Left Stick/Right = \`Pipe/0/more:Axis MAIN X +\`
+	Classic/Right Stick/Up = \`Pipe/0/more:Axis C Y +\`
 	Classic/Right Stick/Down = \`Pipe/0/more:Axis C Y -\`
+	Classic/Right Stick/Left = \`Pipe/0/more:Axis C X -\`
+	Classic/Right Stick/Right = \`Pipe/0/more:Axis C X +\`
 	[Wiimote$OTHER]
 	Source = 0
 	INI
@@ -231,7 +234,10 @@ container() {
 	Main Stick/Down = \`Axis MAIN Y -\`
 	Main Stick/Left = \`Axis MAIN X -\`
 	Main Stick/Right = \`Axis MAIN X +\`
+	C-Stick/Up = \`Axis C Y +\`
 	C-Stick/Down = \`Axis C Y -\`
+	C-Stick/Left = \`Axis C X -\`
+	C-Stick/Right = \`Axis C X +\`
 	INI
 	# Dolphin reads the bind-mounted image very slowly on a Windows host.
 	cp "/src/$OUT/sd.raw" /tmp/sd.raw
@@ -296,8 +302,11 @@ container() {
 	button "nunchuk: left airbrake" more B 0100 0
 	button "nunchuk: right airbrake" more A 0200 0
 	button "nunchuk: rear view (hold)" remote Z 0400 0
-	button "nunchuk: D-pad left" remote D_LEFT 0080 0
-	button "nunchuk: D-pad up" remote D_UP 0010 0
+	# Camera control is on by default, so the arrows turn the camera and do not steer.
+	button "nunchuk: rear view (arrow down)" remote D_DOWN 0400 0
+	axis "nunchuk: camera left" remote "PRESS D_LEFT" "RELEASE D_LEFT" "80808000"
+	axis "nunchuk: camera right" remote "PRESS D_RIGHT" "RELEASE D_RIGHT" "808080ff"
+	axis "nunchuk: camera up" remote "PRESS D_UP" "RELEASE D_UP" "80800080"
 	axis "nunchuk: steer left" more "SET MAIN 0.0 0.5" "SET MAIN 0.5 0.5" "(7[ef]|8[01])0[0-9a-f]8080"
 	axis "nunchuk: steer right" more "SET MAIN 1.0 0.5" "SET MAIN 0.5 0.5" "(7[ef]|8[01])f[0-9a-f]8080"
 	axis "nunchuk: pitch up" more "SET MAIN 0.5 1.0" "SET MAIN 0.5 0.5" "0[0-9a-f]808080"
@@ -316,6 +325,9 @@ container() {
 	button "classic: ZR" more Y 0200 0
 	button "classic: D-pad right" remote D_RIGHT 0020 0
 	check "classic: rear view" more "SET C 0.5 0.0" "SET C 0.5 0.5" 0400 0
+	axis "classic: camera left" more "SET C 0.0 0.5" "SET C 0.5 0.5" "808080[01][0-9a-f]"
+	axis "classic: camera right" more "SET C 1.0 0.5" "SET C 0.5 0.5" "808080[ef][0-9a-f]"
+	axis "classic: camera up" more "SET C 0.5 1.0" "SET C 0.5 0.5" "8080[01][0-9a-f]80"
 	axis "classic: steer left" more "SET MAIN 0.0 0.5" "SET MAIN 0.5 0.5" "80[01][0-9a-f]8080"
 	axis "classic: steer right" more "SET MAIN 1.0 0.5" "SET MAIN 0.5 0.5" "80[ef][0-9a-f]8080"
 	axis "classic: pitch up" more "SET MAIN 0.5 1.0" "SET MAIN 0.5 0.5" "[01][0-9a-f]808080"
@@ -345,6 +357,9 @@ container() {
 	button "gamecube: right airbrake" gc R 0200 0
 	button "gamecube: D-pad left" gc D_LEFT 0080 0
 	check "gamecube: rear view" gc "SET C 0.5 0.0" "SET C 0.5 0.5" 0400 0
+	axis "gamecube: camera left" gc "SET C 0.0 0.5" "SET C 0.5 0.5" "808080[01][0-9a-f]"
+	axis "gamecube: camera right" gc "SET C 1.0 0.5" "SET C 0.5 0.5" "808080[ef][0-9a-f]"
+	axis "gamecube: camera up" gc "SET C 0.5 1.0" "SET C 0.5 0.5" "8080[01][0-9a-f]80"
 	axis "gamecube: steer left" gc "SET MAIN 0.0 0.5" "SET MAIN 0.5 0.5" "80[01][0-9a-f]8080"
 	axis "gamecube: steer right" gc "SET MAIN 1.0 0.5" "SET MAIN 0.5 0.5" "80[ef][0-9a-f]8080"
 	axis "gamecube: pitch down" gc "SET MAIN 0.5 0.0" "SET MAIN 0.5 0.5" "[ef][0-9a-f]808080"
