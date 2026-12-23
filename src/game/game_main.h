@@ -51,6 +51,8 @@ typedef struct {
     ShipControllerDriver controller;
     ShipControlMap controls;
     bool immediate_race_input;
+    int camera_stick[2][2];     /* per port, right and down, -128..127; 0 without camera control */
+    float camera_look[2][2];    /* the eased stick, -1..1 */
     ShipMotionStep motion_step;
     uint32_t physics_steps; /* completed race physics steps since the last host request */
     unsigned presentation_steps; /* can lead the camera even for a PAL-only recording */

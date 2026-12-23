@@ -24,6 +24,9 @@ typedef struct {
     CodeState *entry;
     PlayerProfile *profile;
     RaceFlags *cheats;
+    /* Optional: takes a finished name in place of ship_cheat_codes. */
+    uint32_t (*code)(void *context, const uint8_t code[9], const uint8_t *const codes[15]);
+    void *code_context;
     ShipNameRepeat *repeat;
     ShipRenderer *renderer;
     ShipSoundState *sound;
@@ -74,4 +77,6 @@ enum { SHIP_CHEAT_MOVIES = 1u << 13 };
  * standing unlocks to `profile` and returns the matched code bits. */
 uint32_t ship_cheat_codes(const uint8_t code[9], const uint8_t *const codes[15],
                           RaceFlags *flags, PlayerProfile *profile);
+/* The unlocks that the set flags give, written to `profile`. */
+void ship_cheat_unlocks(const RaceFlags *flags, PlayerProfile *profile);
 #endif

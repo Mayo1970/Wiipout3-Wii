@@ -61,6 +61,12 @@ uint32_t ship_cheat_codes(const uint8_t code[9], const uint8_t *const codes[15],
         if (i < 13 && messages[i]) ship_bios_printf(stdout, messages[i]);
         matched |= 1u << i;
     }
+    ship_cheat_unlocks(flags, p);
+    return matched;
+}
+
+void ship_cheat_unlocks(const RaceFlags *flags, PlayerProfile *p)
+{
     if (flags->unlock_cheats[1])
         for (unsigned j = 0; j < 22; ++j)
             for (unsigned m = 0; m < 4; ++m) p->unlocks.rows[m].tracks[j] = 1;
@@ -85,7 +91,6 @@ uint32_t ship_cheat_codes(const uint8_t code[9], const uint8_t *const codes[15],
         for (unsigned k = 0; k < 2; ++k)
             for (unsigned j = 0; j < 8; ++j)
                 for (unsigned m = 0; m < 4; ++m) p->unlocks.rows[m].groups[k][j] = 1;
-    return matched;
 }
 
 /* 80100094: each matched code flashes the screen white. Player -1 is the
@@ -96,7 +101,8 @@ static void apply_code(ShipRecordName *s, int32_t player)
     for (unsigned i = 0; i < 9; ++i)
         code[i] = character(s->commit_alphabet, s->commit_size, s->entry->flags[i]);
     code[8] = 0;
-    const uint32_t codes = ship_cheat_codes(code, s->codes, s->cheats, s->profile);
+    const uint32_t codes = s->code ? s->code(s->code_context, code, s->codes) :
+                                     ship_cheat_codes(code, s->codes, s->cheats, s->profile);
     s->movie_cheat = player == -1 && (codes & SHIP_CHEAT_MOVIES);
     for (uint32_t matched = s->movie_cheat ? codes & ~SHIP_CHEAT_MOVIES : codes;
          matched; matched &= matched - 1) {

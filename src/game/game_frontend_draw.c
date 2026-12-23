@@ -1,5 +1,6 @@
 /* Retail NFE drawing. Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "game_main.h"
+#include "cheats.h"
 #include "game_state.h"
 #include "game_scalars.h"
 #include "asset.h"
@@ -246,7 +247,7 @@ static void frontend_class_awards(ShipGame *game, ShipFrontendDraw *draw)
     const ShipFrontendSelection selection = ship_game_frontend_selection(front->pages);
     const int32_t mode = ship_frontend_mode(&selection);
     assert(field < 4 && mode >= 0 && mode < 2);
-    const UnlockRow *row = &player_profile.unlocks.rows[field];
+    const UnlockRow *row = &ship_cheats_profile(game)->unlocks.rows[field];
     for (int i = 0; i < 8; ++i) {
         const uint8_t track = (uint8_t)ship_challenge_track(i, mode);
         assert(track < 22);

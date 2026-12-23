@@ -1,5 +1,6 @@
 /* Retail MainFeLoop 800dc0b0. Game-code notice: src/game/UPSTREAM_NOTICE. */
 #include "game_main.h"
+#include "cheats.h"
 #include "game_state.h"
 #include "asset.h"
 #include "effects.h"
@@ -210,8 +211,8 @@ void ship_game_frontend_assets(ShipGame *game)
                 .link_status = race_link_mode,
             };
             int32_t mode = ship_frontend_mode(&selection);
-            ship_frontend_challenge_page(pages, &player_profile, front->screen, mode);
-            ship_frontend_class_page(pages, &player_profile, front->screen, mode, race_link_mode);
+            ship_frontend_challenge_page(pages, ship_cheats_profile(game), front->screen, mode);
+            ship_frontend_class_page(pages, ship_cheats_profile(game), front->screen, mode, race_link_mode);
             pages[9].selected = 0;
             while (pages[9].selected + 1 < 8 && pages[9].items[pages[9].selected + 1].enabled) ++pages[9].selected;
             pages[4].selected = 0;
@@ -406,17 +407,23 @@ void ship_game_frontend_poll(ShipGame *game)
         ship_progression_awards(&awards);
         ship_frontend_record_pages(pages, &player_profile, mode);
         pages[3].items[2].enabled = 1;
-        ship_frontend_challenge_page(pages, &player_profile, front->screen, mode);
+        ship_frontend_challenge_page(pages, ship_cheats_profile(game), front->screen, mode);
         pages[40].items[2].enabled = pages[39].items[2].enabled = pages[3].items[3].enabled = 1;
     }
-    ship_frontend_class_availability(pages, &player_profile, mode);
-    ship_frontend_class_page(pages, &player_profile, front->screen, mode, race_link_mode);
-    const bool unlocked = ship_frontend_unlock_refresh(&player_profile, (uint8_t *)&race_cheat_flags,
+    ship_frontend_class_availability(pages, ship_cheats_profile(game), mode);
+    ship_frontend_class_page(pages, ship_cheats_profile(game), front->screen, mode, race_link_mode);
+    bool unlocked = ship_frontend_unlock_refresh(&player_profile, (uint8_t *)&race_cheat_flags,
                                                        pages, &race_link_mode) ||
                             ((const uint8_t *)&race_cheat_flags)[4] != 0;
+    /* The refresh reads and completes the earned profile, so the cheats' view goes over its pages. */
+    const PlayerProfile *offered = ship_cheats_profile(game);
+    if (offered != &player_profile) {
+        ship_frontend_record_pages(pages, offered, mode);
+        for (unsigned i = 0; i < 6; ++i) unlocked = unlocked || pages[32].items[i].enabled;
+    }
     pages[40].items[3].enabled = pages[39].items[3].enabled = pages[3].items[5].enabled = unlocked;
     if (race_link_mode < 2) {
-        const uint8_t *profile = (const uint8_t *)&player_profile;
+        const uint8_t *profile = (const uint8_t *)offered;
         for (unsigned track = 0; track < 8; ++track) {
             bool available = false;
             for (unsigned player = 0; player < 2 && !available; ++player) {

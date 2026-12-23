@@ -359,6 +359,24 @@ static inline void link_original_set_music_track(LinkOriginal *o, uint32_t track
     o->value[15] = (uint8_t)(track >> 24);
 }
 
+/* The Wii host's own options: pad settings per player and the Cheats page. The host keeps them,
+ * and `present` is 0 for other hosts, for recordings and in a frame without a change. */
+enum { LINK_DEAD_ZONE_MAX = 50, LINK_DEAD_ZONE_STEP = 5, LINK_DEAD_ZONE_DEFAULT = 20 };
+enum {
+    LINK_CHEAT_NOFEAR, LINK_CHEAT_NOPAIN, LINK_CHEAT_UNLIMIT, LINK_CHEAT_AXCEL, LINK_CHEAT_DROIDS, LINK_CHEAT_COLLIDE,
+    LINK_CHEAT_UNLOCKS,       /* the ones from here on open menu choices */
+    LINK_CHEAT_ALLTRACK = LINK_CHEAT_UNLOCKS, LINK_CHEAT_PROTO, LINK_CHEAT_PHANTOM, LINK_CHEAT_ALLTNT,
+    LINK_CHEAT_ALLCNG, LINK_CHEAT_CRAFTS, LINK_CHEAT_MIRROR,
+    LINK_CHEATS,
+};
+typedef struct {
+    uint8_t present, reserved;
+    uint8_t dead_zone[2];     /* percent of the stick's travel */
+    uint8_t camera[2];        /* the right stick or the Nunchuk layout's arrows turn the race camera */
+    uint16_t cheats;          /* a bit per LINK_CHEAT_* */
+} LinkWiiOptions;
+_Static_assert(sizeof(LinkWiiOptions) == 8, "LinkWiiOptions must not pad");
+
 enum {
     LINK_GAME_EXIT = 1u << 0,
     LINK_GAME_DRIVING_1 = 1u << 1,
@@ -460,6 +478,7 @@ typedef struct {
     LinkAdapters adapters;    /* the window's live GPU adapter list */
     LinkInputMenu input_menu;
     LinkMusicPicker music_picker;
+    LinkWiiOptions wii;
 } LinkAsk;
 
 /* One SPU register halfword as written: `reg` is the offset from 0x1F801C00,
@@ -566,15 +585,17 @@ typedef struct {
     uint32_t key_binding;    /* selected binding and optional LINK_KEY_* command */
     LinkInputCommand input_command;
     LinkCpuProfile cpu_profile;
+    LinkWiiOptions wii;       /* an edit this field, or present 0 */
     char     detail[160];
 } LinkFrame;
 
 _Static_assert(sizeof(LinkAsk) == (28 + LINK_START_WORDS) * 4 + sizeof(LinkSettings) + sizeof(LinkKeyLabel) +
                sizeof(LinkOriginal) + sizeof(LinkAdapters) + sizeof(LinkInputMenu) + sizeof(LinkRaceResume) +
-               sizeof(LinkMusicPicker),
+               sizeof(LinkMusicPicker) + sizeof(LinkWiiOptions),
                "LinkAsk must not pad");
 _Static_assert(sizeof(LinkFrame) == (51 + LINK_START_WORDS) * 4 + sizeof(LinkSettings) + sizeof(LinkOriginal) +
-               sizeof(LinkInputCommand) + sizeof(LinkCpuProfile) + sizeof(LinkRaceResume) + 160, "LinkFrame must not pad");
+               sizeof(LinkInputCommand) + sizeof(LinkCpuProfile) + sizeof(LinkRaceResume) +
+               sizeof(LinkWiiOptions) + 160, "LinkFrame must not pad");
 _Static_assert(sizeof(LinkOriginal) == 76, "LinkOriginal must not pad");
 _Static_assert(sizeof(LinkInputMenu) == 12 + LINK_INPUT_LABEL + LINK_PAD_SLOTS * LINK_PAD_LABEL +
                                (2 * LINK_BIND_KINDS * RACE_ACTIONS + 4) * LINK_INPUT_LABEL +

@@ -4,6 +4,25 @@
 #include "sound_geometry.h"
 #include "wall_response.h"
 
+void ship_wall_rebound(Ship *ship, const TrackFace *face, int32_t spin, int32_t turn, bool substepped)
+{
+    enum { PUSH = 1920 };
+    int32_t *const vel[3] = {&ship->vel.vx, &ship->vel.vy, &ship->vel.vz};
+    int32_t *const pos[3] = {&ship->pos.vx, &ship->pos.vy, &ship->pos.vz};
+    const int32_t normal[3] = {face->normal.vx, face->normal.vy, face->normal.vz};
+    int64_t inward = 0;
+    for (unsigned axis = 0; axis < 3; ++axis) inward += (int64_t)*vel[axis] * normal[axis];
+    inward = inward < 0 ? inward / 4096 : 0;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        /* A quarter of the lift, as for the scrape: the sloped walls would throw the ship off the track. */
+        const int32_t n = axis == 1 ? normal[axis] / 4 : normal[axis];
+        const int32_t mirrored = (int32_t)(*vel[axis] - 2 * inward * n / 4096);
+        if (!substepped) *pos[axis] += mirrored >> 6;
+        *vel[axis] = mirrored / 2 + n * PUSH / 4096;
+    }
+    ship->rate[0] = (int16_t)(ship->rate[0] + (spin > 0 ? turn : -turn));
+}
+
 void ship_wall_hit(Ship *ship, const TrackFace *face, int32_t spin, int32_t distance, VECTOR position,
                    const ShipWallResponse *in)
 {
@@ -30,6 +49,8 @@ void ship_wall_hit(Ship *ship, const TrackFace *face, int32_t spin, int32_t dist
         vel->vz = (int32_t)((uint32_t)vel->vz - (uint32_t)((int32_t)((uint32_t)vel->vz * 5u) >> 4));
         const int32_t turn = (ship->speed >> 6) + 100;
         ship->rate[0] = (int16_t)(uint16_t)((uint32_t)(uint16_t)ship->rate[0] + (uint32_t)(spin > 0 ? turn : -turn));
+    } else if (in->mode == SHIP_WALL_REBOUND) {
+        ship_wall_rebound(ship, face, spin, (ship->speed >> 6) + 100, in->substepped);
     }
     const ShipDamage *damage = in->damage;
     ship_sound_position_play(damage->sound, damage->spatial, 5, 1, position, in->first, 0x1180);

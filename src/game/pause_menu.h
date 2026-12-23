@@ -31,7 +31,7 @@ typedef struct {
     unsigned playing_fields;
     unsigned *music_folder, saved_music_folder;
     unsigned *music_extended, saved_music_extended;
-    PlayerProfile *profile;
+    const PlayerProfile *profile;
     ChallengeResult *challenge;
     const ChallengeSettings (*settings)[4][8];
     ShipCourseMenu course;

@@ -201,12 +201,13 @@ adjust:
     if (counts[menu] < 0 || counts[menu] > 6) abort();
     const bool categories = menu == 1 && s->port_settings && (s->port_settings->values.flags & LINK_SETTINGS_CATEGORIES);
     const uint32_t inputs = categories ? s->port_settings->values.input_devices : 0;
-    const int32_t category_rows = CAT_CONTROLS + ((inputs & LINK_INPUT_ACTION_MENU) != 0);
+    const bool wii = categories && s->port_settings->wii.present;
+    const int32_t category_rows = CAT_CONTROLS + (wii || (inputs & LINK_INPUT_ACTION_MENU));
     static const uint8_t orders[][CAT_CONTROLS + 1] = {
         {CAT_AUDIO, CAT_VIDEO, CAT_GAME, CAT_MISC, CAT_CONTROLS},
         {CAT_AUDIO, CAT_VIDEO, CAT_CONTROLS, CAT_GAME, CAT_MISC},
     };
-    const uint8_t *order = orders[(inputs & LINK_INPUT_CONTROL_SETUP) != 0];
+    const uint8_t *order = orders[wii || (inputs & LINK_INPUT_CONTROL_SETUP)];
     int32_t port_row = -1;
     if (categories) {
         counts[1] += category_rows - 1;
