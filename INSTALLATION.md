@@ -1,6 +1,6 @@
 # Installation
 
-These are the full steps to build Wiipout3, add the data from your own disc and start the game on a Wii. There is no release to download yet, so you build the app yourself. For the short version, see the [quick start](README.md#quick-start).
+These are the full steps to build Wiipout3, add the data from your own disc and start the game on a Wii. To skip the build, download the app from the [Releases page](https://github.com/Mayo1970/Wiipout3-Wii/releases). For the short version, see the [quick start](README.md#quick-start).
 
 ## Requirements
 

@@ -4,7 +4,7 @@ A native Wii port of **WipEout 3: Special Edition**, built on [Ship3out](https:/
 
 You must supply your own legally obtained copy of the game. Wiipout3 includes no disc data, game assets or game executables.
 
-**Status: in development.** It runs on a real Wii with a good framerate. Sound, movies, saves and two-player races are confirmed to work there. Rumble is not done yet. There is no release to download yet, so you build the app yourself.
+**Status: 1.0.** The game is playable from start to finish on a real Wii, with a good framerate. Sound, movies, saves and two-player races are confirmed to work there. Rumble is not done yet. Download the app from the [Releases page](https://github.com/Mayo1970/Wiipout3-Wii/releases), or build it yourself.
 
 ## Quick start
 
