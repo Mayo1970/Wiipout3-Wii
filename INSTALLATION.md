@@ -82,7 +82,7 @@ The output goes to `build/datatool/assets/`. Copy that folder to `apps/wiipout3/
 ## Launch the game
 
 1. Put the SD card or USB drive in the console.
-2. Open the Homebrew Channel and start **Wiip3out**, the name the app has there.
+2. Open the Homebrew Channel and start **Wiipout3 Special**, the name the app has there.
 3. To return to the Homebrew Channel, press HOME. With a GameCube pad, select Exit in the main menu.
 
 For the buttons on each controller, see [Wii controls](README.md#wii-controls).

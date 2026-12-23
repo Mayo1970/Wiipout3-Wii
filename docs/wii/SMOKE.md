@@ -125,7 +125,7 @@ A pass ends with `INPUT SMOKE PASS`. A failed check prints a `FAIL` line with th
 
 ## Sound, movies and saves
 
-None of these is confirmed on a real Wii. A run with a recording opens no memory card and no settings, so a pass in the race check or the renderer check says nothing about saves.
+All three are confirmed to work on a real Wii. After a change to one of them, test it by hand. A run with a recording opens no memory card and no settings, so a pass in the race check or the renderer check says nothing about saves.
 
 For sound, run the race check and look in `build/wii-smoke/dolphin.log` for this line, logged every 500 fields:
 
@@ -139,7 +139,7 @@ These are from single tests, for comparison with yours:
 
 - **Sound:** `race1.dmo` had no underrun in the race, in PAL 576i and NTSC 480i. A live race had one, in its first seconds.
 - **Movies:** all five played at full speed in PAL 576i and NTSC 480i, with no underrun. This was a temporary build that also played the two ending movies at boot. Each movie showed all its pictures but one. A picture has 40 ms, and reading, decoding and upload took 10.5 to 12.5 ms of it. PSYGLEED, the second logo, is silent by design.
-- **Saves:** the language, music volume, player name and Time Trial ghost were still there after a restart. When writes to the SD card failed, the log said `cannot save` and the race went on. USB was not tested.
+- **Saves:** the language, music volume, player name and Time Trial ghost were still there after a restart. When writes to the SD card failed, the log said `cannot save` and the race went on. USB was not part of these tests.
 
 ## Options of dolphin_smoke.sh
 

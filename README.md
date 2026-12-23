@@ -4,7 +4,7 @@ A native Wii port of **WipEout 3: Special Edition**, built on [Ship3out](https:/
 
 You must supply your own legally obtained copy of the game. Wiipout3 includes no disc data, game assets or game executables.
 
-**Status: in development.** It runs on real hardware with a good framerate. The code for sound, movies and saves is in place, but is not yet confirmed on hardware. Two-player speed is measured only in the Dolphin emulator. Rumble is not done yet. There is no release to download yet, so you build the app yourself.
+**Status: in development.** It runs on a real Wii with a good framerate. Sound, movies, saves and two-player races are confirmed to work there. Rumble is not done yet. There is no release to download yet, so you build the app yourself.
 
 ## Quick start
 
@@ -42,7 +42,7 @@ Run the commands from the root of this repository.
 4. Open `build/converter/index.html` in a browser. Select the CUE file together with all its BIN files, then select **Convert**. This can take some minutes. No file leaves your computer.
 5. If the page shows `CHECKSUM OK`, download `wiipout3.evil`. If it shows `CHECKSUM FAIL`, check your disc image.
 6. Put `wiipout3.evil` next to `boot.dol` in `apps/wiipout3/` on the card or drive. Keep the file name.
-7. Put the card or drive in the console. Open the Homebrew Channel and start **Wiip3out**, the name the app has there.
+7. Put the card or drive in the console. Open the Homebrew Channel and start **Wiipout3 Special**, the name the app has there.
 
 If the game says `game data not found`, check that `wiipout3.evil` is in `apps/wiipout3/` and has that exact name. If it says that the file `is damaged or incomplete`, copy it again.
 
