@@ -8,7 +8,6 @@ These are the full steps to build Wiipout3, add the data from your own disc and 
 - An SD card or a USB drive, formatted as FAT32.
 - Your own disc image of WipEout 3: Special Edition, European (PAL) release, `SCES-02845`: a CUE with all its BIN files, or a CHD.
 - Docker, running, to build the app.
-- Node.js with npm, and `tar`, to make the page that converts the disc image.
 
 Run the commands from the root of this repository.
 
@@ -35,20 +34,14 @@ The first build downloads the devkitPPC Docker image. The output is in `dist/app
 
 ## Add the game data
 
-The game data is copyrighted and is not included. The Wii does not read the disc image. You convert it once, with a page that you build and open in your browser. No file leaves your computer.
+The game data is copyrighted and is not included. The Wii does not read the disc image. You convert it once, with a page that runs in your browser. No file leaves your computer.
 
 If your disc image is a CHD, read [CHD images](#chd-images) first.
 
-1. Make the page:
-
-   ```
-   node tools/make_converter.mjs
-   ```
-
-2. Open `build/converter/index.html` in a browser.
-3. Select the CUE file together with all its BIN files, then select **Convert**. This can take some minutes.
-4. Look at the checksum result. The page compares your disc data with a copy that matches [Redump](http://redump.org/). It shows `CHECKSUM OK` or `CHECKSUM FAIL`. If it fails, check your disc image. The page offers the downloads even after a failure.
-5. Download one of the two files:
+1. Open the [data converter page](https://mayo1970.github.io/Wiipout3-Wii/) in a browser.
+2. Select the CUE file together with all its BIN files, then select **Convert**. This can take some minutes.
+3. Look at the checksum result. The page compares your disc data with a copy that matches [Redump](http://redump.org/). It shows `CHECKSUM OK` or `CHECKSUM FAIL`. If it fails, check your disc image. The page offers the downloads even after a failure.
+4. Download one of the two files:
    - **`wiipout3.evil` (recommended):** all the game data in one file. Put it next to `boot.dol`. Keep the file name.
    - **`wiipout3-assets.zip`:** the same data as separate files. Unzip it and put the `assets` folder next to `boot.dol`.
 

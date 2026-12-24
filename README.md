@@ -14,7 +14,6 @@ You need:
 - An SD card or a USB drive, formatted as FAT32.
 - The **European (PAL) PlayStation release of WipEout 3: Special Edition** (`SCES-02845`), as a CUE with all its BIN files. Other releases are not supported. For a CHD, see [CHD images](INSTALLATION.md#chd-images).
 - Docker, running, to build the app.
-- Node.js with npm, and `tar`, to make the data converter page.
 
 Run the commands from the root of this repository.
 
@@ -33,16 +32,10 @@ Run the commands from the root of this repository.
    ```
 
 2. Copy the folder `dist/apps/wiipout3/` into the `apps/` folder at the root of the SD card or USB drive. Create `apps/` if it is missing. The file `apps/wiipout3/boot.dol` must then exist on the card or drive.
-3. Make the data converter page:
-
-   ```
-   node tools/make_converter.mjs
-   ```
-
-4. Open `build/converter/index.html` in a browser. Select the CUE file together with all its BIN files, then select **Convert**. This can take some minutes. No file leaves your computer.
-5. If the page shows `CHECKSUM OK`, download `wiipout3.evil`. If it shows `CHECKSUM FAIL`, check your disc image.
-6. Put `wiipout3.evil` next to `boot.dol` in `apps/wiipout3/` on the card or drive. Keep the file name.
-7. Put the card or drive in the console. Open the Homebrew Channel and start **Wiipout3 Special**, the name the app has there.
+3. Open the [data converter page](https://mayo1970.github.io/Wiipout3-Wii/) in a browser. Select the CUE file together with all its BIN files, then select **Convert**. This can take some minutes. No file leaves your computer.
+4. If the page shows `CHECKSUM OK`, download `wiipout3.evil`. If it shows `CHECKSUM FAIL`, check your disc image.
+5. Put `wiipout3.evil` next to `boot.dol` in `apps/wiipout3/` on the card or drive. Keep the file name.
+6. Put the card or drive in the console. Open the Homebrew Channel and start **Wiipout3 Special**, the name the app has there.
 
 If the game says `game data not found`, check that `wiipout3.evil` is in `apps/wiipout3/` and has that exact name. If it says that the file `is damaged or incomplete`, copy it again.
 
